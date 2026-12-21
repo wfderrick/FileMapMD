@@ -10,6 +10,7 @@ async function loadSavedSearchBar(target, scope) {
   }
   try {
     const res = await request("saved-searches");
+    if (scope !== section) return;
     savedSearchCache = res.items || [];
   } catch {
     target.hidden = true;
@@ -34,45 +35,46 @@ async function loadSavedSearchBar(target, scope) {
   });
 }
 
+let pendingSavedView;
+
 function applySavedSearch(item) {
   if (!item) return;
-  if (item.scope === "map") {
-    location.hash = "#map";
-    return;
+  const f = item.filters || {};
+  const hash = item.scope === "map" ? "#map" : item.scope === "properties" ? "#properties" :
+    f.drawings ? "#cad" : f.starred ? "#starred" :
+    /^[1-9][0-9]*$/.test(f.property_id) ? "#property/" + f.property_id : "#documents";
+  pendingSavedView = {hash, item};
+  if (location.hash !== hash) location.hash = hash;
+  else route();
+}
+
+function takeSavedView(hash) {
+  const pending = pendingSavedView;
+  pendingSavedView = null;
+  return pending?.hash === hash ? pending.item : null;
+}
+
+function restoreSavedView(item) {
+  const f = item.filters || {};
+  $("#search").value = item.query || "";
+  if (item.scope === "properties") return true;
+  for (const key of fields) {
+    if (f[key] === undefined) continue;
+    const field = $("#" + key);
+    field.value = String(f[key]);
+    if (field.value !== String(f[key])) return false;
   }
-  const targetHash = item.scope === "properties" ? "#properties" : "#documents";
-  if (location.hash !== targetHash) location.hash = targetHash;
-  setTimeout(() => {
-    clearFilters(true);
-    $("#search").value = item.query || "";
-    const f = item.filters || {};
-    if (item.scope === "documents") {
-      for (const k of fields) {
-        if (f[k] !== undefined && $("#" + k)) $("#" + k).value = String(f[k]);
-      }
-      if (f.unassigned) $("#unassigned").checked = true;
-      const hasExtra = Object.keys(f).some(k => !["category", "format", "sort"].includes(k));
-      if (hasExtra) {
-        $("#extra").hidden = false;
-        $("#more").setAttribute("aria-expanded", "true");
-      }
-    }
-    page = 1;
-    refresh();
-  }, 40);
+  $("#unassigned").checked = f.property_id === "none" || !!f.unassigned;
+  if (Object.keys(f).some(k => !["category","format","sort","drawings","starred"].includes(k))) {
+    $("#extra").hidden = false;
+    $("#more").setAttribute("aria-expanded", "true");
+  }
+  return true;
 }
 
 function openSaveSearchDialog() {
   const scope = section === "properties" ? "properties" : "documents";
-  const q = $("#search").value.trim();
-  const f = {};
-  if (scope === "documents") {
-    for (const k of fields) {
-      const v = $("#" + k)?.value;
-      if (v) f[k] = v;
-    }
-    if ($("#unassigned")?.checked) f.unassigned = true;
-  }
+  const {q = "", page: ignoredPage, limit: ignoredLimit, ...f} = Object.fromEntries(filters());
   const summary = [q && `Search: "${q}"`, ...Object.entries(f).map(([k, v]) => `${k}=${v}`)].filter(Boolean).join(" · ") || "All records";
   formDialog("Save current search",
     `<p>Pin this filter combination for quick one-click access.</p>
@@ -114,6 +116,9 @@ async function watchCurrentProperty(p, button) {
 
 async function workflowsPage(page) {
   const body = $("#sourceBody", page);
+  page.onclick = e => {
+    if (e.target.closest("[data-refresh]")) workflowsPage(page);
+  };
   const key = ++sourceRequest;
   body.innerHTML = `<p class="scanCaption">Loading workflows…</p>`;
   try {
@@ -124,16 +129,21 @@ async function workflowsPage(page) {
       request("sources"),
     ]);
     if (key !== sourceRequest || !body.isConnected) return;
-    $("#backend").textContent = `Phase 10 · ${watches.total_alerts} alert${watches.total_alerts === 1 ? "" : "s"}`;
+    const totals = watches.total_alerts + " unread · " + watches.total_unresolved + " open issues";
+    $("#backend").textContent = totals;
     body.innerHTML = `<div class="wfGrid">
       <section class="sourceCard wfCard">
-        <div class="wfHead"><h2>Watchlists &amp; alerts</h2><span class="state ${watches.total_alerts ? "offline" : "idle"}">${watches.total_alerts} alert${watches.total_alerts === 1 ? "" : "s"}</span></div>
-        <p class="wfSub">Track changes on active jobs, properties, or drives. Alerts flag new files, missing links, failed PDFs, and pending matches.</p>
+        <div class="wfHead"><h2>Watchlists</h2></div>
+        <p class="wfSub">Mark seen clears document updates. Missing files, failed PDFs and pending matches stay open until resolved. Set a watched project's map status here.</p>
         <form id="watchForm" class="wfForm">
           <select name="kind" aria-label="Watch type">
             <option value="project">Project number</option>
             <option value="property">Property ID</option>
             <option value="source">Source</option>
+          </select>
+          <select aria-label="Source folder" data-source-choice hidden disabled>
+            <option value="">Choose source</option>
+            ${sources.items.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}
           </select>
           <input name="target_key" placeholder="e.g. CE-102 or 26-0182" maxlength="120" required>
           <input name="label" placeholder="Label (optional)" maxlength="160">
@@ -143,9 +153,14 @@ async function workflowsPage(page) {
           <div class="wfRow">
             <div>
               <strong>${esc(w.label)}</strong>
-              <small>${esc(w.kind)} · ${esc(w.target_key)} · ${w.new_docs} new · ${w.missing} missing · ${w.failed_pdf} PDF fail${w.pending ? " · " + w.pending + " pending" : ""}</small>
+              ${w.kind === "project" ? `<select data-project-state="${esc(w.target_key)}" aria-label="Project status">
+                ${[["auto","Use issue dates"],["active","Active project"],["closed","Closed project"]].map(([key,label]) =>
+                   `<option value="${key}" ${key === w.project_state ? "selected":""}>${label}</option>`).join("")}
+              </select>` : ""}
+              <small>${esc(w.kind)} · ${esc(w.target_key)} · ${w.new_docs} unread · ${w.missing} missing · ${w.failed_pdf} PDF fail${w.pending ? " · " + w.pending + " pending" : ""}</small>
             </div>
             <div class="wfActions">
+              ${w.alerts || w.unresolved ? `<button type="button" class="text" data-watch-details="${w.id}">View files</button>` : ""}
               ${w.alerts ? `<button type="button" class="text" data-watch-ack="${w.id}">Mark seen</button>` : ""}
               <button type="button" class="text disable" data-watch-del="${w.id}">Remove</button>
             </div>
@@ -176,11 +191,17 @@ async function workflowsPage(page) {
         <form id="aliasForm" class="wfForm">
           <input name="alias" placeholder="Shorthand (e.g. CRE)" maxlength="120" required>
           <input name="canonical" placeholder="Full subdivision name (e.g. Chesapeake Ranch Estates)" maxlength="200" required>
-          <button class="secondary" type="submit">${icon("plus")}Add alias</button>
+          <select name="county_slug" aria-label="Limit alias to county">
+            <option value="">All counties</option>
+            <option value="calvert">Calvert</option><option value="anne-arundel">Anne Arundel</option>
+            <option value="prince-georges">Prince George’s</option><option value="charles">Charles</option>
+            <option value="st-marys">St. Mary’s</option>
+          </select>
+          <button class="secondary" type="submit">Preview alias</button>
         </form>
         <div class="wfList">${aliases.items.length ? aliases.items.map(a => `
           <div class="wfRow">
-            <div><strong>${esc(a.alias)}</strong> <small>→ ${esc(a.canonical)}</small></div>
+            <div><strong>${esc(a.alias)}</strong> <small>→ ${esc(a.canonical)} · ${esc(a.county_slug || "all counties")}</small></div>
             <button type="button" class="text disable" data-alias-del="${a.id}">Delete</button>
           </div>`).join("") : `<p class="wfEmpty">No subdivision aliases configured yet.</p>`}
         </div>
@@ -190,11 +211,25 @@ async function workflowsPage(page) {
     const watchForm = $("#watchForm", body);
     const kindSel = watchForm.elements.kind;
     const keyInput = watchForm.elements.target_key;
+    const sourceSelect = $("[data-source-choice]", watchForm);
     kindSel.onchange = () => {
-      keyInput.placeholder = kindSel.value === "source"
-        ? `Source ID (${sources.items.map(s => s.id + "=" + s.name).join(", ") || "none"})`
-        : kindSel.value === "property" ? "Property Library ID (e.g. 1)" : "e.g. CE-102 or 26-0182";
+      const source = kindSel.value === "source";
+      sourceSelect.hidden = sourceSelect.disabled = !source;
+      sourceSelect.required = source;
+      sourceSelect.name = source ? "target_key" : "";
+      keyInput.hidden = keyInput.disabled = source;
+      keyInput.value = "";
+      keyInput.placeholder = kindSel.value === "property" ? "Property Library ID" : "Project number";
     };
+    $$("[data-project-state]", body).forEach(field => {
+      field.onchange = async () => {
+        try {
+          await request("project-state", {project: field.dataset.projectState, state:field.value});
+          toast("Project status saved for the map");
+        } catch (err) { toast(err.message); }
+        workflowsPage(page);
+      };
+    });
     watchForm.onsubmit = async e => {
       e.preventDefault();
       try {
@@ -206,9 +241,18 @@ async function workflowsPage(page) {
     $("#aliasForm", body).onsubmit = async e => {
       e.preventDefault();
       try {
-        await request("subdivision-aliases", Object.fromEntries(new FormData(e.target)));
-        toast("Subdivision alias saved");
-        workflowsPage(page);
+        const rule = Object.fromEntries(new FormData(e.target));
+        const preview = await request("subdivision-aliases/preview",rule);
+        const sample = preview.samples.map(p => `<li>${esc(p.county)} · ${esc(p.address || "Lot " + p.lot)}</li>`).join("");
+        formDialog("Review subdivision alias",
+          `<p>${esc(rule.alias)} → ${esc(rule.canonical)} · ${esc(rule.county_slug || "all counties")}</p>
+           ${preview.prior ? `<p class="notice">Replaces the existing rule for ${esc(preview.prior.canonical)} (${esc(preview.prior.county_slug||"all counties")}).</p>` : ""}
+           <p>${plural(preview.total,"property")} with this subdivision. Search updates immediately. Run a scan for new suggestions.</p>
+           <ul>${sample}</ul>`, "Save alias", async () => {
+             await request("subdivision-aliases",rule);
+             toast("Subdivision alias saved");
+             workflowsPage(page);
+           });
       } catch (err) { toast(err.message); }
     };
     body.onclick = async e => {
@@ -216,6 +260,7 @@ async function workflowsPage(page) {
       if (!btn) return;
       try {
         if (btn.dataset.wfRun) return applySavedSearch(saved.items.find(s => s.id === Number(btn.dataset.wfRun)));
+        if (btn.dataset.watchDetails) return showWatchFiles(btn.dataset.watchDetails);
         if (btn.dataset.watchAck) { await request(`watchlists/${btn.dataset.watchAck}/ack`, {}); return workflowsPage(page); }
         if (btn.dataset.watchDel) { await request(`watchlists/${btn.dataset.watchDel}/delete`, {}); return workflowsPage(page); }
         if (btn.dataset.savedPin) { await request(`saved-searches/${btn.dataset.savedPin}/pin`, {}); return workflowsPage(page); }
@@ -226,4 +271,21 @@ async function workflowsPage(page) {
   } catch (err) {
     if (key === sourceRequest) body.innerHTML = `<div class="empty"><p>${esc(err.message)}</p></div>`;
   }
+}
+
+async function showWatchFiles(id, num=1) {
+  try {
+    const data = await request("watchlists/" + id + "?page=" + num);
+    const rows = data.items.map(file => {
+      const flags = [file.changed && "Unread",file.missing && "Missing",file.failed && "Failed PDF",
+                     file.pending && "Pending match"].filter(Boolean);
+      return `<div class="wfRow"><button class="text" data-doc="${file.id}">${esc(file.title || file.filename)}</button>
+        <small>${flags.join(" · ")}</small></div>`;
+    }).join("");
+    const dlg = modal("Updates and open issues", `<div class="detail">${rows || "No changes to review."}
+      <div class="buttons"><button class="secondary" data-step="-1" ${num===1?"disabled":""}>Previous</button>
+      <span>${num} / ${Math.max(1,Math.ceil(data.total/data.limit))}</span>
+      <button class="secondary" data-step="1" ${num*data.limit>=data.total?"disabled":""}>Next</button></div></div>`);
+    $$("[data-step]",dlg).forEach(btn => btn.onclick=()=>{dlg.close();showWatchFiles(id,num+Number(btn.dataset.step));});
+  } catch (err) { toast(err.message); }
 }

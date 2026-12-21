@@ -251,19 +251,10 @@ class ParcelMapTests(unittest.TestCase):
         self.assertGreaterEqual(removed, 1)
         self.assertLessEqual(cap_svc.cache_status()["bytes"], 450)
 
-        # Offline prefetch runs cleanly and populates cache
-        cap_svc.clear_cache()
-        cap_svc.cache_limit_bytes = 50 * 1024 * 1024
-        cap_svc.start_prefetch({"layer": "road", "min_zoom": 10, "max_zoom": 11})
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            st = cap_svc.cache_status()["prefetch"]
-            if not st["running"]:
-                break
-            time.sleep(0.05)
-        self.assertFalse(st["running"])
-        self.assertGreater(st["downloaded"], 0)
-        self.assertEqual(st["failed"], 0)
+        for layer in ("road", "both", "satellite"):
+            with self.assertRaises(AppError) as blocked:
+                cap_svc.start_prefetch({"layer": layer})
+            self.assertEqual(blocked.exception.status, 403)
         cleared = cap_svc.clear_cache()
         self.assertEqual(cleared["files"], 0)
 

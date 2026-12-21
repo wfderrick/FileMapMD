@@ -357,6 +357,8 @@ def _body(record):
     code = record.get("county_code", "05")
     terms = [record[k] for k in ("address", "unit", "city", "zip", "parcel_id", "county", "state", "legal")]
     terms.extend([account, code + account, code + " " + record["parcel_id"]])
+    if record.get("account_key") and record["account_key"] != code + account:
+        terms.append(record["account_key"])
     if record.get("subdivision_name"):
         terms.append(record["subdivision_name"])
     for field in ("subdivision_code", "plat", "lot", "block", "section"):

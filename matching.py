@@ -3,6 +3,9 @@ from collections import defaultdict
 import re
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS matcher_revision (
+    singleton INTEGER PRIMARY KEY, revision INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS match_candidates (
     document_id INTEGER NOT NULL REFERENCES documents(id),
     property_id INTEGER NOT NULL REFERENCES properties(id),
@@ -55,10 +58,22 @@ def _plat(fields):
             _qualifier(fields.get("section", ""), ("section", "sec")))
 
 
+def invalidate(conn):
+    """Advance the cross-process cache key inside the catalog edit transaction."""
+    conn.execute("""INSERT INTO matcher_revision(singleton,revision) VALUES(1,1)
+        ON CONFLICT(singleton) DO UPDATE SET revision=matcher_revision.revision+1""")
+
+
+def revision(conn):
+    row = conn.execute("SELECT revision FROM matcher_revision WHERE singleton=1").fetchone()
+    return row[0] if row else 0
+
+
 class Matcher:
     """Build property and project lookups once per scan."""
     def __init__(self, conn):
         self.updated = {}
+        self.counties = {}
         self.streets = defaultdict(list)
         self.lengths = set()
         self.codes = defaultdict(dict)
@@ -67,8 +82,12 @@ class Matcher:
         self.plats = {}
         self.lots = defaultdict(list)
         import workflows
+        import maryland
         self.subdiv_aliases = workflows.load_alias_map(conn)
-        for row in conn.execute("""SELECT id,address,parcel_id,updated_at,
+        self.alias_scopes = {workflows._alias_key(alias): scope for alias, scope in
+                             conn.execute("SELECT alias,county_slug FROM subdivision_aliases WHERE county_slug<>''")}
+        self.slugs = {}
+        for row in conn.execute("""SELECT id,address,parcel_id,updated_at,county,state,
                                 subdivision,lot,block,section FROM properties"""):
             pid = row["id"]
             self.updated[pid] = row["updated_at"]
@@ -76,18 +95,21 @@ class Matcher:
             if len(street) >= 3 and street[0][0].isdigit():
                 self.streets[street].append((pid, row["address"]))
                 self.lengths.add(len(street))
-            self._add_code(pid, "Parcel", row["parcel_id"])
+            slug = maryland.county_slug_for_property(row)
+            self.slugs[pid] = slug
+            pan = maryland.normalize_county_account(slug, row["parcel_id"])
+            if pan:
+                county = maryland.COUNTIES[slug]
+                self.counties[pid] = county["short"]
+                self._add_code(pid, "Parcel", pan)
+                self._add_code(pid, "County account", county["code"] + pan.replace("-", ""))
+            else:
+                self._add_code(pid, "Parcel", row["parcel_id"])
             plat = _plat(dict(row))
             if any(plat):
                 self.plats[pid] = plat
                 if all(plat[:2]):
                     self.lots[plat[:2]].append(pid)
-                    sub_key = " ".join(plat[0])
-                    for alias, canonical in self.subdiv_aliases.items():
-                        if sub_key == canonical:
-                            alias_plat = (tuple(alias.split()), plat[1])
-                            if pid not in self.lots[alias_plat]:
-                                self.lots[alias_plat].append(pid)
         for row in conn.execute("""SELECT DISTINCT property_id, project_number FROM documents
                                 WHERE property_id IS NOT NULL AND project_number<>''"""):
             self._add_code(row["property_id"], "Project", row["project_number"])
@@ -154,6 +176,8 @@ class Matcher:
             canonical_words = tuple(self.subdiv_aliases[sub_norm].split())
             plat = (canonical_words, plat[1], plat[2], plat[3])
         for pid in self.lots.get(plat[:2], ()):
+            if self.alias_scopes.get(sub_norm) and self.slugs[pid] != self.alias_scopes[sub_norm]:
+                continue
             known = self.plats[pid]
             if any(a and b and a != b for a, b in zip(plat[2:], known[2:])):
                 continue
@@ -181,9 +205,13 @@ class Matcher:
             conflict = any(a and b and a != b for a, b in zip(plat, self.plats.get(pid, ())))
             if conflict:
                 reason += " · Conflicting subdivision or lot details"
+            if pid in self.counties and ("Parcel" in clues or "County account" in clues):
+                reason += " · " + self.counties[pid]
             if len(evidence) > 1:
                 reason += " · Multiple properties match"
-            elif not conflict and ("Parcel" in clues or len(clues) > 1):
+            elif pid in self.counties and set(clues) == {"Parcel"}:
+                reason += " · Verify county"
+            elif not conflict and ("County account" in clues or "Parcel" in clues or len(clues) > 1):
                 confidence = "High"
             conn.execute("""INSERT INTO match_candidates
                     (document_id,property_id,reason,confidence,property_updated)
@@ -271,6 +299,8 @@ def decide_many(db, items, action):
                 for k in ("reason", "confidence", "property_updated")) for pair, item in zip(pairs, items)):
             raise AppError("This suggestion has changed. Refresh the review queue.", 409)
         now = timestamp()
+        if action == "accept":
+            invalidate(conn)
         for doc_id, pid in pairs:
             saved = conn.execute("""UPDATE match_candidates SET decision=?
                 WHERE document_id=? AND property_id=? AND decision='pending' RETURNING document_id""",

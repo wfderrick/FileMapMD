@@ -10,7 +10,7 @@ const MAP_COLORS = {
 const MAP_LABELS = {
   review: "Needs review",
   pending: "Potential matches",
-  active: "Active project",
+  active: "Active or recently issued",
   previous: "Previous work",
   none: "No company records",
 };
@@ -37,6 +37,17 @@ const MAP_OVERLAY_ATTR = {
 };
 
 let mapState = null;
+
+const parcelKey = p => p && (p.county_slug || "calvert") + "/" + p.parcel_id;
+const shapeKey = p => p.county + "/" + p.id;
+const cacheOnly = st => st.offline || st.basemap === "plain";
+const offlineFlag = st => cacheOnly(st) ? "1" : "0";
+function parcelLink(st, parcel) {
+  if (mapState !== st) return;
+  const hash = parcel ? "#map/" + parcelKey(parcel) : "#map";
+  history.replaceState(null, "", hash);
+}
+
 
 function mapDestroy() {
   if (!mapState) return;
@@ -124,7 +135,7 @@ function mapFitBounds(st, bounds, pad = 0.08) {
 
 // --- Local cached tile loader (same-origin /api/map/tile/...) ---
 function mapGetTile(st, layer, z, x, y) {
-  const key = `${layer}/${z}/${x}/${y}`;
+  const key = `${layer}/${z}/${x}/${y}?offline=${offlineFlag(st)}`;
   const entry = st.tiles.get(key);
   if (entry) {
     // Refresh LRU order
@@ -144,7 +155,7 @@ function mapGetTile(st, layer, z, x, y) {
   }
   img.onload = () => {
     record.ready = true;
-    st.offlineNotice = false;
+    st.failedTiles.delete(key);
     mapUpdateStatus(st);
     mapRequestDraw(st);
   };
@@ -152,10 +163,9 @@ function mapGetTile(st, layer, z, x, y) {
     record.failed = true;
     st.tiles.delete(key);
     st.failedTiles.set(key, Date.now());
-    st.offlineNotice = true;
     mapUpdateStatus(st);
   };
-  img.src = `${apiBase}map/tile/${layer}/${z}/${x}/${y}`;
+  img.src = `${apiBase}map/tile/${layer}/${z}/${x}/${y}?offline=${offlineFlag(st)}`;
   return record;
 }
 
@@ -187,7 +197,7 @@ function mapDrawTileLayer(st, ctx, layer, alpha = 1) {
         for (let dz = 1; dz <= 2 && z - dz >= 7; dz++) {
           const pz = z - dz;
           const ptx = tx >> dz, pty = ty >> dz;
-          const parent = st.tiles.get(`${layer}/${pz}/${ptx}/${pty}`);
+          const parent = st.tiles.get(`${layer}/${pz}/${ptx}/${pty}?offline=${offlineFlag(st)}`);
           if (parent?.ready) {
             const sub = TILE_SIZE / (1 << dz);
             const sx = (tx % (1 << dz)) * sub;
@@ -218,7 +228,7 @@ const MAP_POLY_RGB = {
 };
 
 function mapGetOverlayTile(st, layer, z, x, y) {
-  const key = `ov/${layer}/${z}/${x}/${y}`;
+  const key = `ov/${layer}/${z}/${x}/${y}?offline=${offlineFlag(st)}`;
   const entry = st.tiles.get(key);
   if (entry) {
     st.tiles.delete(key);
@@ -233,9 +243,9 @@ function mapGetOverlayTile(st, layer, z, x, y) {
   if (st.tiles.size > MAX_TILE_CACHE) {
     st.tiles.delete(st.tiles.keys().next().value);
   }
-  img.onload = () => { record.ready = true; mapRequestDraw(st); };
-  img.onerror = () => { st.tiles.delete(key); st.failedTiles.set(key, Date.now()); };
-  img.src = `${apiBase}map/overlay/${layer}/${z}/${x}/${y}`;
+  img.onload = () => { record.ready = true; st.failedTiles.delete(key); mapUpdateStatus(st); mapRequestDraw(st); };
+  img.onerror = () => { st.tiles.delete(key); st.failedTiles.set(key, Date.now()); mapUpdateStatus(st); };
+  img.src = `${apiBase}map/overlay/${layer}/${z}/${x}/${y}?offline=${offlineFlag(st)}`;
   return record;
 }
 
@@ -270,11 +280,17 @@ function mapUpdateStatus(st) {
   const attr = $(".mapAttribution", st.root);
   if (!attr) return;
   const parts = [];
+  if (cacheOnly(st)) parts.push("Cache only · layers may be incomplete or dated");
+  if (st.failedParcels.size && st.showLots) parts.push("Lot coverage incomplete");
   if (st.basemap !== "plain") {
-    parts.push(st.offlineNotice ? "Imagery unavailable offline" : (MAP_ATTRIBUTION[st.basemap] || ""));
+    const failed = [...st.failedTiles.keys()].some(key => key.startsWith(st.basemap + "/"));
+    parts.push((MAP_ATTRIBUTION[st.basemap] || "") + (failed ? " unavailable in part" : ""));
   }
   for (const ov of st.overlays) {
-    if (MAP_OVERLAY_ATTR[ov]) parts.push(MAP_OVERLAY_ATTR[ov]);
+    if (MAP_OVERLAY_ATTR[ov]) {
+      const failed = [...st.failedTiles.keys()].some(key => key.startsWith("ov/" + ov + "/"));
+      parts.push(MAP_OVERLAY_ATTR[ov] + (failed ? " unavailable in part" : ""));
+    }
   }
   if (st.showLots && st.zoom >= 14.2) {
     parts.push(demo ? "Sample lot lines" : "Parcels © MD iMAP");
@@ -289,7 +305,7 @@ function mapUpdateStatus(st) {
 }
 
 function mapLoadParcelTile(st, tx, ty) {
-  const key = `${PARCEL_TILE_ZOOM}/${tx}/${ty}`;
+  const key = `${PARCEL_TILE_ZOOM}/${tx}/${ty}?offline=${offlineFlag(st)}`;
   if (st.parcelTiles.has(key)) {
     const val = st.parcelTiles.get(key);
     st.parcelTiles.delete(key);
@@ -304,16 +320,18 @@ function mapLoadParcelTile(st, tx, ty) {
     const oldest = st.parcelTiles.keys().next().value;
     st.parcelTiles.delete(oldest);
   }
-  fetch(`${apiBase}map/parcels/${PARCEL_TILE_ZOOM}/${tx}/${ty}`)
+  fetch(`${apiBase}map/parcels/${PARCEL_TILE_ZOOM}/${tx}/${ty}?offline=${offlineFlag(st)}`)
     .then(r => { if (!r.ok) throw Error(); return r.json(); })
     .then(items => {
       rec.items = Array.isArray(items) ? items : [];
       rec.loading = false;
+      if (st.failedParcels.delete(key)) mapUpdateStatus(st);
       if (mapState === st) mapRequestDraw(st);
     })
     .catch(() => {
       st.parcelTiles.delete(key);
       st.failedParcels.set(key, Date.now());
+      mapUpdateStatus(st);
     });
   return rec;
 }
@@ -334,8 +352,8 @@ function mapVisiblePolygons(st) {
       const tile = mapLoadParcelTile(st, tx, ty);
       if (!tile?.items) continue;
       for (const poly of tile.items) {
-        if (seen.has(poly.id)) continue;
-        seen.add(poly.id);
+        if (!st.counties.has(poly.county) || seen.has(shapeKey(poly))) continue;
+        seen.add(shapeKey(poly));
         out.push(poly);
       }
     }
@@ -375,10 +393,10 @@ function mapPointInRing(lon, lat, ring) {
 
 function mapFindPolygonAt(st, lon, lat) {
   if (!st.showLots || st.zoom < 14.2) return null;
-  for (const tile of st.parcelTiles.values()) {
-    if (!tile.items) continue;
+  for (const [key, tile] of st.parcelTiles) {
+    if (!tile.items || !key.endsWith("?offline=" + offlineFlag(st))) continue;
     for (const poly of tile.items) {
-      if (poly.g.some(ring => mapPointInRing(lon, lat, ring))) return poly.id;
+      if (st.counties.has(poly.county) && poly.g.some(ring => mapPointInRing(lon, lat, ring))) return poly;
     }
   }
   return null;
@@ -488,13 +506,13 @@ function mapDraw(st) {
   // Real Calvert County parcel boundary polygons (visible at zoom >= 14.2)
   const polys = mapVisiblePolygons(st);
   const statusByPan = new Map();
-  for (const p of st.company) statusByPan.set(p.parcel_id, p.status);
+  for (const p of st.company) statusByPan.set(parcelKey(p), p.status);
   if (polys.length) {
     ctx.save();
     for (const poly of polys) {
-      const status = statusByPan.get(poly.id) || "none";
-      const isSel = st.selected?.parcel.parcel_id === poly.id;
-      const isHov = st.hovered?.parcel_id === poly.id;
+      const status = statusByPan.get(shapeKey(poly)) || "none";
+      const isSel = parcelKey(st.selected?.parcel) === shapeKey(poly);
+      const isHov = parcelKey(st.hovered) === shapeKey(poly);
       if (isSel || isHov) continue; // drawn on top below
       if (st.category && status === "none") continue;
       if (st.status && status !== st.status) continue;
@@ -517,7 +535,7 @@ function mapDraw(st) {
 
   // Highlight hovered parcel polygon
   if (st.hovered && polys.length) {
-    const hPoly = polys.find(poly => poly.id === st.hovered.parcel_id);
+    const hPoly = polys.find(poly => shapeKey(poly) === parcelKey(st.hovered));
     if (hPoly) {
       ctx.save();
       mapTracePolygon(st, ctx, hPoly.g, w, h);
@@ -531,7 +549,7 @@ function mapDraw(st) {
   }
 
   // Highlight selected parcel exact boundary polygon (works even from search/zoom out)
-  const selShape = st.selectedShape || (st.selected && polys.find(poly => poly.id === st.selected.parcel.parcel_id));
+  const selShape = st.selectedShape || (st.selected && polys.find(poly => shapeKey(poly) === parcelKey(st.selected.parcel)));
   if (selShape && st.selected) {
     const rgb = MAP_POLY_RGB[st.selected.status];
     ctx.save();
@@ -636,8 +654,8 @@ function mapDraw(st) {
   for (const p of ordered) {
     const [x, y] = mapProject(st, p.lon, p.lat);
     if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
-    const isSel = st.selected?.parcel.parcel_id === p.parcel_id;
-    const isHov = st.hovered?.parcel_id === p.parcel_id;
+    const isSel = parcelKey(st.selected?.parcel) === parcelKey(p);
+    const isHov = parcelKey(st.hovered) === parcelKey(p);
     const r = isSel ? radius + 3.5 : isHov ? radius + 2 : radius;
     ctx.beginPath();
     ctx.arc(x, y, r + 2.2, 0, Math.PI * 2);
@@ -742,7 +760,7 @@ function mapShowTooltip(st, point, px, py) {
     ? plural(point.documents || 0, "file") + (point.projects ? " · " + plural(point.projects, "project") : "")
     : (point.acres ? point.acres + " ac" : "Public parcel");
   tip.innerHTML = `<div class="mapTipHead"><i class="dot-${esc(point.status || "none")}"></i><strong>${esc(point.address || "Parcel " + point.parcel_id)}</strong></div>
-    <small>${esc([point.parcel_id, point.subdivision_name, lot, meta].filter(Boolean).join(" · "))}</small>`;
+    <small>${esc([point.county, point.parcel_id, point.subdivision_name, lot, meta].filter(Boolean).join(" · "))}</small>`;
   tip.hidden = false;
   const left = Math.min(Math.max(12, px + 14), st.width - 250);
   const top = Math.max(12, py - 56);
@@ -766,7 +784,7 @@ async function mapFetchViewport(st) {
   const req = ++st.viewportReq;
   try {
     const data = await request("map/viewport?" + params);
-    if (!mapState || req !== st.viewportReq) return;
+    if (mapState !== st || req !== st.viewportReq) return;
     st.company = data.items;
     st.publicPoints = data.public;
     mapRequestDraw(st);
@@ -836,10 +854,10 @@ function mapRenderInspector(st, data) {
     : `<p class="mapMuted">No company documents on file for this parcel yet.</p>`;
 
   const neighborsHtml = data.neighbors?.length
-    ? `<div class="mapNeighbors">${data.neighbors.map(n => `<button type="button" class="mapNeighbor" data-neighbor="${esc(n.parcel_id)}">
+    ? `<div class="mapNeighbors">${data.neighbors.map(n => `<button type="button" class="mapNeighbor" data-neighbor="${esc(n.parcel_id)}" data-county="${esc(n.county_slug)}">
         <i class="dot-${esc(n.status || "none")}"></i>
         <span><strong>${esc(n.address || "Parcel " + n.parcel_id)}</strong>
-          <small>${esc([n.distance_label, n.lot && "Lot " + n.lot, n.documents ? plural(n.documents, "file") : "", n.has_boundary ? "Boundary survey" : "", n.cad ? "CAD" : ""].filter(Boolean).join(" · "))}</small></span>
+          <small>${esc([n.county, n.distance_label, n.lot && "Lot " + n.lot, n.documents ? plural(n.documents, "file") : "", n.has_boundary ? "Boundary survey" : "", n.cad ? "CAD" : ""].filter(Boolean).join(" · "))}</small></span>
         ${icon("right")}
       </button>`).join("")}</div>`
     : `<p class="mapMuted">No matching parcels within ${Math.round(data.radius_ft).toLocaleString()} ft.</p>`;
@@ -851,10 +869,13 @@ function mapRenderInspector(st, data) {
     </div>
     <h2>${esc(p.address || "Parcel " + p.parcel_id)}</h2>
     <p class="mapSub">${esc([p.city, p.state, p.zip].filter(Boolean).join(" "))}</p>
+    <p class="mapMuted">GIS reference only. Check the recorded plat or survey for boundaries.</p>
+    <p class="mapMuted" data-shape-status>Checking boundary coverage…</p>
     ${reviewBox}
     ${pendingBox}
     <div class="mapMeta">${pairs([
       ["Tax account", p.parcel_id],
+      ["Maryland account", p.account_key || ""],
       ["County", p.county || "Calvert"],
       ["Subdivision", p.subdivision_name || "—"],
       ["Plat details", lotLine || "—"],
@@ -889,6 +910,8 @@ function mapRenderInspector(st, data) {
   </div>`;
 
   $("[data-map-close]", panel).onclick = () => {
+    ++st.selectionRequest;
+    parcelLink(st, null);
     st.selected = null;
     st.selectedShape = null;
     mapRenderInspector(st, null);
@@ -896,18 +919,18 @@ function mapRenderInspector(st, data) {
   };
   $("[data-radius]", panel).onchange = e => {
     st.radiusFt = Number(e.target.value);
-    mapSelectAccount(st, p.parcel_id, false);
+    mapSelectAccount(st, p.parcel_id, false, p.county_slug || "calvert");
   };
   $("[data-work-only]", panel).onchange = e => {
     st.workOnly = e.target.checked;
-    mapSelectAccount(st, p.parcel_id, false);
+    mapSelectAccount(st, p.parcel_id, false, p.county_slug || "calvert");
   };
   $("[data-boundary-only]", panel).onchange = e => {
     st.neighborCategory = e.target.checked ? "Boundary survey" : "";
-    mapSelectAccount(st, p.parcel_id, false);
+    mapSelectAccount(st, p.parcel_id, false, p.county_slug || "calvert");
   };
   $$("[data-neighbor]", panel).forEach(btn => {
-    btn.onclick = () => mapSelectAccount(st, btn.dataset.neighbor, true);
+    btn.onclick = () => mapSelectAccount(st, btn.dataset.neighbor, true, btn.dataset.county);
   });
   const addBtn = $("[data-map-add]", panel);
   if (addBtn) {
@@ -930,13 +953,21 @@ function mapRenderInspector(st, data) {
 }
 
 async function mapLoadSelectedShape(st, account, county = "calvert") {
+  const selection = st.selectionRequest;
+  const offline = offlineFlag(st);
+  let message;
   try {
-    const res = await request("map/parcel-shape?account=" + encodeURIComponent(account) + "&county=" + encodeURIComponent(county));
-    if (mapState === st && st.selected?.parcel.parcel_id === account && res.shape) {
-      st.selectedShape = res.shape;
-      mapRequestDraw(st);
-    }
-  } catch { /* non-fatal: marker still shows */ }
+    const res = await request("map/parcel-shape?account=" + encodeURIComponent(account) + "&county=" + encodeURIComponent(county) + "&offline=" + offline);
+    if (mapState !== st || selection !== st.selectionRequest || offline !== offlineFlag(st)) return;
+    st.selectedShape = res.shape || null;
+    message = res.shape ? (cacheOnly(st) ? "Cached boundary · may be out of date" : "Boundary available") : "No boundary returned for this parcel.";
+    mapRequestDraw(st);
+  } catch {
+    message = cacheOnly(st) ? "Boundary unavailable in local cache." : "Boundary request failed.";
+  }
+  if (mapState !== st || selection !== st.selectionRequest || offline !== offlineFlag(st)) return;
+  const hint = $("[data-shape-status]", st.root);
+  if (hint) hint.textContent = message;
 }
 
 async function mapSelectAccount(st, account, panTo = true, county = "") {
@@ -950,8 +981,10 @@ async function mapSelectAccount(st, account, panTo = true, county = "") {
   if (county) params.set("county", county);
   if (st.neighborCategory) params.set("category", st.neighborCategory);
   try {
+    const sequence = ++st.selectionRequest;
     const data = await request("map/parcel?" + params);
-    if (!mapState) return;
+    if (mapState !== st || st.selectionRequest !== sequence) return;
+    parcelLink(st, data.parcel);
     st.selected = data;
     st.selectedShape = null;
     if (panTo) {
@@ -976,7 +1009,7 @@ async function mapClickAt(st, px, py) {
   const [lon, lat] = mapUnproject(st, px, py);
   const polyId = mapFindPolygonAt(st, lon, lat);
   if (polyId) {
-    return mapSelectAccount(st, polyId, false);
+    return mapSelectAccount(st, polyId.id, false, polyId.county);
   }
   const maxFt = Math.max(120, Math.min(4000, Math.round(14 / mapPxPerFoot(st))));
   const params = new URLSearchParams({
@@ -986,8 +1019,10 @@ async function mapClickAt(st, px, py) {
   });
   if (st.neighborCategory) params.set("category", st.neighborCategory);
   try {
+    const sequence = ++st.selectionRequest;
     const data = await request("map/parcel?" + params);
-    if (!mapState) return;
+    if (mapState !== st || st.selectionRequest !== sequence) return;
+    parcelLink(st, data.parcel);
     st.selected = data;
     st.selectedShape = null;
     mapRenderInspector(st, data);
@@ -1073,13 +1108,18 @@ function mapBindCanvas(st) {
   });
 }
 
-async function mapPage(container, initialAccount = "") {
+async function mapPage(container, initialAccount = "", initialCounty = "") {
   mapDestroy();
   const current = requestId;
   container.innerHTML = `<div class="mapLoading"><p>Loading parcel map…</p></div>`;
   let summary;
   try {
-    summary = await request("map/summary");
+    const available = (await request("counties")).items.filter(c => c.downloaded);
+    const saved = (mapPref("sitefile_map_counties", "calvert") || "calvert").split(",");
+    const enabled = demo ? ["calvert"] : available.filter(c => saved.includes(c.slug)).map(c => c.slug);
+    if (!enabled.length) enabled.push(available[0]?.slug || "calvert");
+    if (initialCounty && !enabled.includes(initialCounty) && available.some(c => c.slug === initialCounty)) enabled.push(initialCounty);
+    summary = await request("map/summary?counties=" + encodeURIComponent(enabled.join(",")));
   } catch (err) {
     if (current === requestId) renderError(err);
     return;
@@ -1088,23 +1128,20 @@ async function mapPage(container, initialAccount = "") {
   if (!summary.available) {
     container.innerHTML = `<div class="empty"><span class="tile">${icon("map")}</span>
       <h2>Download the Calvert County directory first</h2>
-      <p>The interactive map plots local Maryland Open Data parcel coordinates alongside your company records. Search and mapping stay completely offline once downloaded.</p>
+      <p>The interactive map plots local Maryland Open Data parcel coordinates alongside your company records. Use Plain to explore downloaded records offline. Online imagery uses external providers.</p>
       <div class="buttons">
-        <a class="primary" href="#calvert">Open Calvert directory</a>
+        ${summary.offline ? '<button type="button" id="emptyMapCache" class="primary">Offline &amp; cache</button>' : '<a class="primary" href="#calvert">Open Calvert directory</a>'}
         <a class="secondary" href="/demo/#map">Explore sample map ${icon("right")}</a>
       </div></div>`;
+    if (summary.offline) $("#emptyMapCache", container).onclick = () => mapOpenCacheDialog(null);
     return;
   }
 
+  const initialCounties = new Set(summary.counties);
   const savedLayer = mapPref("sitefile_map_layer", "road");
-  const initialLayer = ["plain", "road", "satellite"].includes(savedLayer) ? savedLayer : "road";
+  const initialLayer = summary.offline && savedLayer === "road" ? "plain" : ["plain", "road", "satellite"].includes(savedLayer) ? savedLayer : "road";
   const initialLabels = mapPref("sitefile_map_labels", "1") !== "0";
   const initialLots = mapPref("sitefile_map_lots", "1") !== "0";
-  const initialCounties = new Set(
-    (mapPref("sitefile_map_counties", "calvert") || "calvert").split(",").filter(Boolean)
-  );
-  if (!initialCounties.size) initialCounties.add("calvert");
-
   const catOptions = [
     ["", "All document types"],
     ["Boundary survey", "Boundary surveys"],
@@ -1142,11 +1179,11 @@ async function mapPage(container, initialAccount = "") {
     </div>
     <div class="mapLegend" role="group" aria-label="Filter parcels by status">
       ${legendButtons}
-      <span class="mapTotal">${summary.total.toLocaleString()} parcels · Active = docs within ${summary.active_days} days</span>
+      <span class="mapTotal">${summary.total.toLocaleString()} parcels · Recent = issue within ${summary.active_days} days</span>
     </div>
     <div class="mapWorkspace">
       <div class="mapStage">
-        <canvas class="mapCanvas" aria-label="Interactive Calvert County parcel map"></canvas>
+        <canvas class="mapCanvas" aria-label="Interactive Maryland parcel map"></canvas>
         <div class="mapLayers" role="group" aria-label="Map background">
           <div class="mapLayerSwitch">
             ${[["plain", "Plain"], ["road", "Road"], ["satellite", "Satellite"]]
@@ -1213,7 +1250,6 @@ async function mapPage(container, initialAccount = "") {
     failedTiles: new Map(),
     parcelTiles: new Map(),
     failedParcels: new Map(),
-    offlineNotice: false,
     cacheTimer: null,
     countyTimer: null,
     raf: 0,
@@ -1226,7 +1262,7 @@ async function mapPage(container, initialAccount = "") {
     maxZoom: 19.0,
     fetchTimer: null,
     searchTimer: null,
-    viewportReq: 0,
+    viewportReq: 0, selectionRequest: 0, offline: summary.offline,
     onResize: null,
   };
   mapState = st;
@@ -1251,8 +1287,14 @@ async function mapPage(container, initialAccount = "") {
   $$("[data-basemap]", container).forEach(btn => {
     btn.onclick = () => {
       const next = btn.dataset.basemap;
+      if (st.offline && next === "road") return toast("Road tiles require online mode.");
+      st.failedParcels.clear();
+      st.failedTiles.clear();
       st.basemap = next;
-      st.offlineNotice = false;
+      if (st.selected) {
+        const p = st.selected.parcel;
+        mapLoadSelectedShape(st, p.parcel_id, p.county_slug || "calvert");
+      }
       mapSetPref("sitefile_map_layer", next);
       $$("[data-basemap]", container).forEach(b =>
         b.setAttribute("aria-pressed", String(b.dataset.basemap === next)));
@@ -1325,6 +1367,7 @@ async function mapPage(container, initialAccount = "") {
   const drop = $(".mapSearchDrop", container);
   qInput.oninput = () => {
     clearTimeout(st.searchTimer);
+    drop.hidden = true;
     const val = qInput.value.trim();
     if (val.length < 2) {
       drop.hidden = true;
@@ -1332,21 +1375,21 @@ async function mapPage(container, initialAccount = "") {
     }
     st.searchTimer = setTimeout(async () => {
       try {
-        const res = await request("map/viewport?q=" + encodeURIComponent(val));
-        if (!mapState || qInput.value.trim() !== val) return;
+        const res = await request("map/viewport?q=" + encodeURIComponent(val) + "&counties=" + encodeURIComponent([...st.counties].join(",")));
+        if (mapState !== st || qInput.value.trim() !== val) return;
         const hits = [...res.items, ...res.public].slice(0, 12);
         if (!hits.length) {
           drop.innerHTML = `<div class="mapDropEmpty">No matching parcels found.</div>`;
         } else {
-          drop.innerHTML = hits.map(p => `<button type="button" data-jump="${esc(p.parcel_id)}">
+          drop.innerHTML = hits.map(p => `<button type="button" data-jump="${esc(p.parcel_id)}" data-county="${esc(p.county_slug)}">
             <i class="dot-${esc(p.status || "none")}"></i>
             <span><strong>${esc(p.address || "Parcel " + p.parcel_id)}</strong>
-            <small>${esc([p.parcel_id, p.city, p.lot && "Lot " + p.lot, p.documents ? plural(p.documents, "file") : ""].filter(Boolean).join(" · "))}</small></span>
+            <small>${esc([p.county, p.parcel_id, p.city, p.lot && "Lot " + p.lot, p.documents ? plural(p.documents, "file") : ""].filter(Boolean).join(" · "))}</small></span>
           </button>`).join("");
           $$("[data-jump]", drop).forEach(btn => {
             btn.onclick = () => {
               drop.hidden = true;
-              mapSelectAccount(st, btn.dataset.jump, true);
+              mapSelectAccount(st, btn.dataset.jump, true, btn.dataset.county);
             };
           });
         }
@@ -1358,11 +1401,11 @@ async function mapPage(container, initialAccount = "") {
   };
   qInput.onkeydown = e => {
     if (e.key === "Enter") {
-      const first = $("[data-jump]", drop);
+      const first = !drop.hidden && $("[data-jump]", drop);
       if (first) {
         e.preventDefault();
         drop.hidden = true;
-        mapSelectAccount(st, first.dataset.jump, true);
+        mapSelectAccount(st, first.dataset.jump, true, first.dataset.county);
       }
     }
   };
@@ -1375,7 +1418,7 @@ async function mapPage(container, initialAccount = "") {
 
   await mapFetchViewport(st);
   if (initialAccount && mapState === st) {
-    await mapSelectAccount(st, initialAccount, true);
+    await mapSelectAccount(st, initialAccount, true, initialCounty);
   }
 }
 
@@ -1393,6 +1436,20 @@ async function mapLoadCountyBg(st, slug) {
   } catch { /* non-fatal */ }
 }
 
+async function mapRefreshSummary(st) {
+  try {
+    const s = await request("map/summary?counties=" + encodeURIComponent([...st.counties].join(",") || "calvert"));
+    if (mapState === st) {
+      if (s.counties.join(",") !== [...st.counties].join(",")) return;
+      st.bounds = s.bounds;
+      for (const button of $$("[data-status]", st.root))
+        $("b", button).textContent = (s.counts[button.dataset.status] || 0).toLocaleString();
+      const totalEl = $(".mapTotal", st.root);
+      if (totalEl) totalEl.textContent = `${s.total.toLocaleString()} parcels · Recent = issue within ${s.active_days} days`;
+    }
+  } catch { /* non-fatal */ }
+}
+
 async function mapRenderCountyList(st, host) {
   if (!host || !host.isConnected || mapState !== st) return;
   clearTimeout(st.countyTimer);
@@ -1406,6 +1463,12 @@ async function mapRenderCountyList(st, host) {
   if (!host.isConnected || mapState !== st) return;
   for (const c of items) {
     if (prevRunning.has(c.slug) && !c.running) {
+      if (!c.error && st.counties.has(c.slug)) {
+        mapRefreshSummary(st);
+        st.countyBg.delete(c.slug);
+        await mapLoadCountyBg(st, c.slug);
+        mapFetchViewport(st);
+      }
       toast(c.error ? `${c.short}: ${c.error}` : `${c.name} ready (${c.total.toLocaleString()} accounts)`);
     }
   }
@@ -1415,8 +1478,8 @@ async function mapRenderCountyList(st, host) {
     const right = c.running
       ? `<small>${c.queued ? "Queued…" : `${(c.loaded || 0).toLocaleString()} / ${(c.expected || 0).toLocaleString() || "…"}${c.expected ? " (" + pct + "%)" : ""}`}</small><button type="button" class="text" data-cancel-county="${c.slug}">Cancel</button>`
       : c.downloaded
-        ? `<small>${c.total.toLocaleString()}</small>`
-        : (demo ? `<small>—</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
+        ? `<small>${c.total.toLocaleString()} · ${esc((c.refreshed||"").slice(0,10))}</small>${demo || cacheOnly(st) ? "" : `<button type="button" class="text" data-dl-county="${c.slug}">Refresh</button>`}`
+        : (demo || cacheOnly(st) ? `<small>—</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
     return `<div class="mapMenuRow">
       <label><input type="checkbox" data-county-toggle="${c.slug}" ${checked ? "checked" : ""} ${!c.downloaded && !demo ? "disabled" : ""}>${esc(c.short)}</label>
       <span class="mapCountyRight">${right}</span>
@@ -1425,6 +1488,15 @@ async function mapRenderCountyList(st, host) {
   $$("[data-county-toggle]", host).forEach(cb => {
     cb.onchange = async () => {
       const slug = cb.dataset.countyToggle;
+      if (!cb.checked && st.counties.size === 1) {
+        cb.checked = true;
+        toast("Keep at least one county selected.");
+        return;
+      }
+      clearTimeout(st.searchTimer);
+      $("#mapQuery", st.root).value = "";
+      $(".mapSearchDrop", st.root).hidden = true;
+      ++st.selectionRequest;
       const row = cb.closest(".mapMenuRow");
       const badge = row?.querySelector("small");
       const prevText = badge ? badge.textContent : "";
@@ -1441,17 +1513,16 @@ async function mapRenderCountyList(st, host) {
       } else {
         st.counties.delete(slug);
         st.countyBg.delete(slug);
+        if (st.selected?.parcel.county_slug === slug) $("[data-map-close]", st.root)?.click();
       }
       mapSetPref("sitefile_map_counties", [...st.counties].join(","));
       mapRequestDraw(st);
       mapFetchViewport(st);
-      try {
-        const s = await request("map/summary?counties=" + encodeURIComponent([...st.counties].join(",") || "calvert"));
-        if (mapState === st) {
-          const totalEl = $(".mapTotal", st.root);
-          if (totalEl) totalEl.textContent = `${s.total.toLocaleString()} parcels · Active = docs within ${s.active_days} days`;
-        }
-      } catch { /* non-fatal */ }
+      mapRefreshSummary(st);
+      if (st.selected) {
+        const p = st.selected.parcel;
+        mapSelectAccount(st, p.parcel_id, false, p.county_slug || "calvert");
+      }
     };
   });
   $$("[data-cancel-county]", host).forEach(btn => {
@@ -1490,78 +1561,44 @@ function mapFormatBytes(n) {
 
 function mapOpenCacheDialog(st) {
   const dlg = modal("Offline tiles & parcel cache", `<div class="detail" id="mapCacheBody"><p>Loading cache status…</p></div>`);
-  let timer = null;
-  dlg.addEventListener("close", () => { clearTimeout(timer); }, { once: true });
-
   async function render() {
-    clearTimeout(timer);
     if (!dlg.open) return;
     let data;
     try { data = await request("map/cache"); }
     catch (err) { $("#mapCacheBody", dlg).innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
     if (!dlg.open) return;
-    const pf = data.prefetch;
-    const pct = pf.total ? Math.round((pf.done / pf.total) * 100) : 0;
+
     const labels = [["road", "Road map"], ["satellite", "Satellite"], ["labels", "Labels"],
                     ["roads", "Roads overlay"], ["parcels", "Lot tiles"], ["shapes", "Lot shapes"]];
     const body = $("#mapCacheBody", dlg);
     body.innerHTML = `<p>Using <b>${mapFormatBytes(data.bytes)}</b> of <b>${data.limit_mb} MB</b> cap (${data.files.toLocaleString()} cached files). Oldest items are automatically pruned when full.</p>
       <div class="mapCacheGrid">${labels.map(([k, name]) =>
         `<div><b>${mapFormatBytes(data.layers[k]?.bytes || 0)}</b><small>${name} · ${(data.layers[k]?.files || 0).toLocaleString()}</small></div>`).join("")}</div>
-      <h3>Prefetch Calvert County for offline use</h3>
-      <div class="formgrid">
-        <label>Layers<select id="pfLayer">
-          <option value="road">Road map</option>
-          <option value="satellite">Satellite only</option>
-          <option value="hybrid">Satellite + labels</option>
-          <option value="both">Road + Satellite + labels</option>
-        </select></label>
-        <label>Detail level<select id="pfZoom">
-          <option value="12">County overview (z10–12)</option>
-          <option value="13" selected>Towns &amp; roads (z10–13)</option>
-          <option value="14">Neighborhoods (z10–14)</option>
-        </select></label>
-      </div>
-      ${pf.running ? `<div class="mapPrefetchStatus"><strong>Downloading tiles… ${pf.done} / ${pf.total} (${pct}%)</strong>
-        <progress value="${pf.done}" max="${pf.total || 1}"></progress>
-        <small>${pf.downloaded} fetched · ${pf.cached} already cached · ${pf.failed} unavailable</small></div>` :
-        (pf.total ? `<div class="mapPrefetchStatus"><strong>Last prefetch:</strong> ${pf.downloaded} fetched · ${pf.cached} cached · ${pf.failed} unavailable${pf.error ? " · " + esc(pf.error) : ""}</div>` : "")}
-      <div class="mapCacheActions">
-        <div class="buttons">
-          ${pf.running
-            ? `<button type="button" class="secondary" data-pf-cancel>Cancel prefetch</button>`
-            : `<button type="button" class="primary" data-pf-start>${icon("download")}Prefetch offline</button>`}
-        </div>
-        <button type="button" class="text" data-cache-clear>Clear cache</button>
-      </div>`;
-    const startBtn = $("[data-pf-start]", body);
-    if (startBtn) startBtn.onclick = async () => {
-      startBtn.disabled = true;
+      <h3>Network access</h3>
+      <p>Plain always uses local data. Online imagery and GIS requests can disclose viewed areas and public tax accounts to providers. Road imagery requires online mode.</p>
+      <label class="check"><input type="checkbox" data-offline ${data.offline ? "checked" : ""} ${data.forced ? "disabled" : ""}>Cache only for this library</label>
+      <p>Missing layers remain blank. Cached GIS data may be out of date. Online mode refreshes cached layers after seven days.</p>
+      <button type="button" class="text" data-cache-clear>Clear cache</button>`;
+    $("[data-offline]", body).onchange = async e => {
       try {
-        await request("map/cache/prefetch", {
-          layer: $("#pfLayer", body).value, min_zoom: 10, max_zoom: Number($("#pfZoom", body).value),
-        });
-        toast("Offline prefetch started");
-      } catch (err) { toast(err.message); }
-      render();
-    };
-    const cancelBtn = $("[data-pf-cancel]", body);
-    if (cancelBtn) cancelBtn.onclick = async () => {
-      cancelBtn.disabled = true;
-      await request("map/cache/cancel", {});
-      render();
+        await request("map/cache/mode", {offline:e.target.checked});
+        dlg.close();
+        location.reload();
+      } catch (err) { toast(err.message); render(); }
     };
     $("[data-cache-clear]", body).onclick = async () => {
       if (!window.confirm("Delete all cached road tiles, satellite imagery, and parcel boundaries? Company records stay untouched.")) return;
       const res = await request("map/cache/clear", {});
-      st.tiles.clear();
-      st.parcelTiles.clear();
-      st.selectedShape = null;
+      if (st) {
+        st.tiles.clear();
+        st.parcelTiles.clear();
+        st.selectedShape = null;
+        mapRequestDraw(st);
+      }
       toast(`Cleared ${res.removed.toLocaleString()} cached files`);
-      mapRequestDraw(st);
       render();
     };
-    if (pf.running) timer = setTimeout(render, 900);
+
   }
   render();
 }

@@ -332,25 +332,25 @@ class Handler(BaseHTTPRequestHandler):
             self.json(workflows.list_saved_searches(db))
         elif path == "/api/watchlists":
             self.json(workflows.list_watchlists(db))
+        elif match := re.fullmatch(r"/api/watchlists/([1-9]\d{0,17})", path):
+            self.json(workflows.watch_details(db, int(match[1]), params))
         elif path == "/api/subdivision-aliases":
             self.json(workflows.list_subdivision_aliases(db))
-        elif path in ("/api/export/documents.csv", "/api/export/properties.csv"):
-            if path.endswith("documents.csv"):
-                data = workflows.export_documents_csv(db, params)
-                name = "sitefile-documents.csv"
-            else:
-                data = workflows.export_properties_csv(db, params)
-                name = "sitefile-properties.csv"
-            self.headers_for(200, "text/csv; charset=utf-8", len(data))
-            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
-            self.end_headers()
-            self.wfile.write(data)
-        elif match := re.fullmatch(r"/api/export/property/([1-9]\d{0,17})\.csv", path):
-            data = workflows.export_property_history_csv(db, int(match[1]))
-            self.headers_for(200, "text/csv; charset=utf-8", len(data))
-            self.send_header("Content-Disposition", f'attachment; filename="sitefile-property-{match[1]}.csv"')
-            self.end_headers()
-            self.wfile.write(data)
+        elif match := re.fullmatch(r"/api/export/(documents|properties|property/([1-9]\d{0,17}))\.csv", path):
+            name = "sitefile-" + match[1].replace("/", "-")
+            with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024) as output:
+                if match[2]:
+                    count = workflows.export_property_history_csv(db, int(match[2]), output=output)
+                elif match[1] == "documents":
+                    count = workflows.export_documents_csv(db, params, output=output)
+                else:
+                    count = workflows.export_properties_csv(db, params, output=output)
+                self.headers_for(200, "text/csv; charset=utf-8", output.tell())
+                self.send_header("Content-Disposition", f'attachment; filename="{name}-{count}-rows.csv"')
+                self.send_header("X-Sitefile-Rows", str(count))
+                self.end_headers()
+                output.seek(0)
+                shutil.copyfileobj(output, self.wfile)
         elif path == "/api/map/background":
             service = self.server.map if db is self.server.library else self.server.sample_map
             data = service.background_bytes(params.get("county", "calvert"))
@@ -359,26 +359,26 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif match := re.fullmatch(r"/api/map/overlay/(flood|wetlands|contours|easements)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
             service = self.server.map if db is self.server.library else self.server.sample_map
-            data, mime = service.overlay_tile(match[1], int(match[2]), int(match[3]), int(match[4]))
+            data, mime = service.overlay_tile(match[1], int(match[2]), int(match[3]), int(match[4]), cache_only=params.get("offline") == "1")
             self.headers_for(200, mime, len(data), cache="private, max-age=604800")
             self.end_headers()
             self.wfile.write(data)
         elif match := re.fullmatch(r"/api/map/tile/(road|satellite|labels|roads)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
             service = self.server.map if db is self.server.library else self.server.sample_map
-            data, mime = service.tile(match[1], int(match[2]), int(match[3]), int(match[4]))
+            data, mime = service.tile(match[1], int(match[2]), int(match[3]), int(match[4]), cache_only=params.get("offline") == "1")
             self.headers_for(200, mime, len(data), cache="private, max-age=604800")
             self.end_headers()
             self.wfile.write(data)
         elif match := re.fullmatch(r"/api/map/parcels/(15)/(\d{1,7})/(\d{1,7})", path):
             service = self.server.map if db is self.server.library else self.server.sample_map
-            data = json.dumps(service.parcel_tile(int(match[1]), int(match[2]), int(match[3])),
+            data = json.dumps(service.parcel_tile(int(match[1]), int(match[2]), int(match[3]), cache_only=params.get("offline") == "1"),
                               separators=(",", ":")).encode("ascii")
             self.headers_for(200, "application/json", len(data), cache="private, max-age=604800")
             self.end_headers()
             self.wfile.write(data)
         elif path == "/api/map/parcel-shape":
             service = self.server.map if db is self.server.library else self.server.sample_map
-            self.json({"shape": service.parcel_shape(params.get("account", ""), params.get("county", "calvert"))})
+            self.json({"shape": service.parcel_shape(params.get("account", ""), params.get("county", "calvert"), cache_only=params.get("offline") == "1")})
         elif path == "/api/map/cache":
             service = self.server.map if db is self.server.library else self.server.sample_map
             self.json(service.cache_status())
@@ -417,9 +417,12 @@ class Handler(BaseHTTPRequestHandler):
             fetch = db.get_property if match[1] == "properties" else db.get_document
             result = fetch(int(match[2]))
             if match[1] == "properties":
-                pan = maryland.account_for(result)
+                slug = maryland.county_slug_for_property(result)
+                pan = maryland.normalize_county_account(slug, result["parcel_id"])
                 if pan:
-                    result["calvert_account"] = pan
+                    result.update(map_county=slug, map_account=pan)
+                    if slug == "calvert":
+                        result["calvert_account"] = pan
             self.json(result)
         elif match := re.fullmatch(r"/api/files/([1-9]\d{0,17})", path):
             try:
@@ -493,6 +496,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/api/calvert/refresh", "/api/calvert/cancel", "/api/calvert/add"):
             directory = self.server.directory if db is self.server.library else self.server.sample_directory
             if path.endswith("/refresh"):
+                if (self.server.map if db is self.server.library else self.server.sample_map).offline:
+                    raise AppError("Switch off cache-only mode before refreshing county data.", 409)
                 self.json(directory.start(), 202)
             elif path.endswith("/cancel"):
                 directory.stop.set()
@@ -508,11 +513,15 @@ class Handler(BaseHTTPRequestHandler):
         elif match := re.fullmatch(r"/api/saved-searches/([1-9]\d{0,17})/(pin|delete)", path):
             fn = workflows.toggle_saved_search_pin if match[2] == "pin" else workflows.delete_saved_search
             self.json(fn(db, int(match[1])))
+        elif path == "/api/project-state":
+            self.json(workflows.set_project_state(db, meta))
         elif path == "/api/watchlists":
             self.json(workflows.add_watchlist(db, meta), 201)
         elif match := re.fullmatch(r"/api/watchlists/([1-9]\d{0,17})/(ack|delete)", path):
             fn = workflows.ack_watchlist if match[2] == "ack" else workflows.delete_watchlist
             self.json(fn(db, int(match[1])))
+        elif path == "/api/subdivision-aliases/preview":
+            self.json(workflows.add_subdivision_alias(db, meta, preview=True))
         elif path == "/api/subdivision-aliases":
             self.json(workflows.add_subdivision_alias(db, meta), 201)
         elif match := re.fullmatch(r"/api/subdivision-aliases/([1-9]\d{0,17})/delete", path):
@@ -521,16 +530,18 @@ class Handler(BaseHTTPRequestHandler):
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             directory = hub.get(match[1])
             if match[2] == "refresh":
+                if (self.server.map if db is self.server.library else self.server.sample_map).offline:
+                    raise AppError("Switch off cache-only mode before refreshing county data.", 409)
                 self.json(directory.start(), 202)
             else:
                 directory.stop.set()
                 self.json(directory.status())
-        elif path in ("/api/map/cache/prefetch", "/api/map/cache/cancel", "/api/map/cache/clear"):
+        elif path in ("/api/map/cache/prefetch", "/api/map/cache/mode", "/api/map/cache/clear"):
             service = self.server.map if db is self.server.library else self.server.sample_map
             if path.endswith("/prefetch"):
                 self.json(service.start_prefetch(meta), 202)
-            elif path.endswith("/cancel"):
-                self.json(service.cancel_prefetch())
+            elif path.endswith("/mode"):
+                self.json(service.set_offline(meta.get("offline")))
             else:
                 self.json(service.clear_cache())
         elif path == "/api/calvert/preview":

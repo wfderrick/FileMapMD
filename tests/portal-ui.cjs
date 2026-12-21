@@ -4,9 +4,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 
-function mount(root, fetch) {
+function mount(root, fetch, hash="#server") {
   const dom = new JSDOM(fs.readFileSync(root + "/index.html", "utf8"),
-                        {runScripts: "outside-only", url: "https://sitefile.invalid/#server"});
+                        {runScripts: "outside-only", url: "https://sitefile.invalid/" + hash});
   dom.window.fetch = async (...args) => ({ok: true, json: async () => fetch(...args)});
   dom.window.scrollTo = () => {};
   for (const script of dom.window.document.scripts) {
@@ -27,6 +27,111 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(local.document.querySelectorAll(".serverChecks .state").length, 5);
   assert.equal(local.document.querySelector(".serverIntro a").pathname, "/api/deployment/guide");
   local.close();
+  const api = path => {
+    if(path.endsWith("/info")) return {categories:["Site plan"], formats:["CAD"]};
+    if(path.endsWith("/sources")) return {items:[{id:3,name:"Survey"}]};
+    if(path.endsWith("/saved-searches")) return {items:[]};
+    if(path.endsWith("/cad")) return {};
+    if(path.endsWith("/properties/7")) return {id:7,address:"Mock",document_count:0};
+    if(path.includes("/history")) return {items:[],stats:{documents:0,projects:0,cad:0,linked:0}, total:0};
+    return {items:[],page:1,limit:30,total:0};
+  };
+  const ui = mount("static",api,"#properties");
+  await settle();
+  for(const id of ["saveSearch","exportCsv"])
+    assert.equal(ui.document.getElementById(id).closest("[hidden]"),null);
+  ui.HTMLDialogElement.prototype.showModal = function(){this.open=true;};
+  for(const [hash,key,value] of [["#cad","drawings","1"],["#starred","starred","1"],["#property/7","property_id","7"]]) {
+    ui.location.hash=hash;
+    await settle();
+    ui.document.querySelector("#source_id").value="3";
+    let saved;
+    const original = ui.formDialog;
+    ui.formDialog=(title,message,label,submit)=>submit({name:"Pilot"});
+    const originalFetch=ui.fetch;
+    ui.fetch=async (path,options)=>{
+      if(path.endsWith("/saved-searches")&&options?.body) saved=JSON.parse(options.body);
+      return originalFetch(path,options);
+    };
+    ui.document.querySelector("#saveSearch").click();
+    await settle();
+    ui.formDialog=original;
+    assert.equal(saved.filters[key],value);
+    ui.location.hash="#workflows";
+    await settle();
+    ui.fetch=async (path,options)=>{
+      if(path.endsWith("/sources")) await new Promise(resolve=>setTimeout(resolve,80));
+      return originalFetch(path,options);
+    };
+    ui.applySavedSearch(saved);
+    await new Promise(resolve=>setTimeout(resolve,160));
+    assert.equal(ui.location.hash,hash);
+    assert.equal(ui.filters().get(key),value);
+    assert.equal(ui.filters().get("source_id"),"3");
+    ui.fetch=originalFetch;
+  }
+  ui.close();
+
+  const parcel = {county_slug:"charles",county:"Charles",address:"20 Charles Test",parcel_id:"01-100001",
+                  lat:38.54,lon:-76.58};
+  const calls = [];
+  const map = mount("static",path=>{
+    const url = new URL(path,"https://sitefile.invalid/");
+    calls.push(url);
+    if(path.endsWith("/counties")) return {items:["calvert","charles"].map(slug=>({slug,downloaded:true}))};
+    if(path.includes("map/summary?")) return {available:true,total:2,counts:{},active_days:90,
+      counties:url.searchParams.get("counties").split(","),bounds:{minLat:38.3,maxLat:38.8,minLon:-76.9,maxLon:-76.3}};
+    if(path.includes("map/viewport?")) return {items:[],public:[parcel]};
+    if(path.includes("map/parcel?")) return {parcel,neighbors:[],status_label:"No work on file",radius_ft:1000};
+    if(path.includes("map/parcel-shape?")) return {shape:null};
+    return api(path);
+  },"#map");
+  map.localStorage.setItem("sitefile_map_counties","calvert,charles");
+  map.localStorage.setItem("sitefile_map_layer","plain");
+  map.requestAnimationFrame=()=>0;
+  map.HTMLCanvasElement.prototype.getContext=()=>new Proxy({measureText:()=>({width:10})},
+    {get:(obj,key)=>obj[key]||(()=>{})});
+  await settle();
+  const query = map.document.querySelector("#mapQuery");
+  query.value="Charles";
+  query.dispatchEvent(new map.Event("input"));
+  await new Promise(resolve=>setTimeout(resolve,240));
+  assert.equal(calls.find(url=>url.searchParams.has("q")).searchParams.get("counties"),"calvert,charles");
+  map.document.querySelector("[data-jump]").click();
+  await settle();
+  assert.equal(map.location.hash,"#map/charles/01-100001");
+  const radius = map.document.querySelector("[data-radius]");
+  radius.value="500";
+  radius.dispatchEvent(new map.Event("change"));
+  await settle();
+  const details = calls.filter(url=>url.pathname.endsWith("/parcel"));
+  assert.deepEqual(details.map(url=>url.searchParams.get("county")),["charles","charles"]);
+  assert.equal(details[1].searchParams.get("radius_ft"),"500");
+  assert.equal(calls.find(url=>url.pathname.endsWith("/parcel-shape")).searchParams.get("offline"),"1");
+  const canvas=map.document.querySelector(".mapCanvas");
+  canvas.setPointerCapture=()=>{};
+  for (const type of ["pointerdown","pointerup"])
+    canvas.dispatchEvent(new map.MouseEvent(type,{clientX:150,clientY:180,button:0}));
+  await settle();
+  assert.equal(calls.filter(url=>url.pathname.endsWith("/parcel")).at(-1).searchParams.get("county"),"charles");
+  assert.equal(calls.filter(url=>url.pathname.endsWith("/parcel")).length,3);
+  const state = map.eval("mapState");
+  state.publicPoints=[];
+  state.company=[];
+  const ring=[[-76.59,38.53],[-76.57,38.53],[-76.57,38.55],[-76.59,38.55],[-76.59,38.53]];
+  state.parcelTiles.set("sample?offline=1",{items:[{id:parcel.parcel_id,county:"charles",g:[ring]}]});
+  await map.mapClickAt(state,150,180);
+  const polygonClick=calls.filter(url=>url.pathname.endsWith("/parcel")).at(-1);
+  assert.equal(polygonClick.searchParams.get("county"),"charles");
+  assert.equal(polygonClick.searchParams.get("account"),parcel.parcel_id);
+  map.localStorage.setItem("sitefile_map_counties","calvert");
+  await map.route();
+  await settle();
+  const reopened=calls.filter(url=>url.pathname.endsWith("/parcel")).at(-1);
+  assert.notEqual(reopened,polygonClick);
+  assert.equal(reopened.searchParams.get("county"),"charles");
+  assert.equal(reopened.searchParams.get("counties"),"calvert,charles");
+  map.close();
   for (const role of ["Reader","Engineer","Administrator"]) {
     const queries = [];
     const site = mount("staff/wwwroot", (path, opts) => {
@@ -61,5 +166,5 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 30));
     }
     site.close();
   }
-  console.log("Operator deployment, staff role UI, project paging and activity display passed.");
+  console.log("Saved views, map selection, operator deployment, staff roles, project paging and activity display passed.");
 })().catch(e => {console.error(e);process.exitCode=1;});

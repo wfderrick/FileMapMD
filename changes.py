@@ -9,13 +9,13 @@ import time
 from catalog_folder import IGNORED_NAMES, is_link
 from indexer import BATCH_SIZE, _Cancelled, _Scan, _check_root, _public
 from library import AppError
-from matching import Matcher
+from matching import Matcher, revision
 
 
 class Delta(_Scan):
     """Re-use classification, matching, CAD invalidation and PDF hooks from a full scan."""
     def guard(self, conn):
-        if self.indexer._stop.is_set() or not conn.execute(
+        if revision(conn) != self.matcher_key or self.indexer._stop.is_set() or not conn.execute(
             "SELECT 1 FROM sources WHERE id=? AND state='idle' AND generation=? AND interval_minutes>0",
             (self.sid, self.generation)
         ).fetchone():
@@ -53,7 +53,11 @@ class Delta(_Scan):
                 continue
         if self.batch:
             with self.db.connection() as conn:
-                self.matcher = Matcher(conn)
+                key = self.matcher_key = revision(conn)
+                cached = getattr(self.indexer, "_change_matcher", None)
+                if not cached or cached[0] != key:
+                    cached = self.indexer._change_matcher = (key, Matcher(conn))
+                self.matcher = cached[1]
             self.flush()
 
 

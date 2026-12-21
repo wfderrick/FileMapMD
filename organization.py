@@ -7,6 +7,7 @@ from recognition import recognize
 
 # Applied to old and new catalogs in the schema transaction.
 ADDITIONS = {
+    "subdivision_aliases": ("county_slug",),
     "properties": ("subdivision", "lot", "block", "section"),
     "sources": ("layout", "project_prefix", "aliases"),
 }
@@ -73,6 +74,9 @@ def refresh_facts(db, conn, doc_id, version_id, facts):
     if changes:
         assignments = ", ".join(f"{key}=?" for key in changes)
         conn.execute(f"UPDATE documents SET {assignments} WHERE id=?", (*changes.values(), doc_id))
+        if "project_number" in changes and row["property_id"]:
+            from matching import invalidate
+            invalidate(conn)
         if "project_number" in changes and row["property_id"] and row["project_number"]:
             conn.execute("""DELETE FROM match_candidates WHERE property_id=? AND decision='pending'
                             AND reason LIKE ?""", (row["property_id"], "%Project " + row["project_number"] + "%"))
@@ -107,7 +111,7 @@ def enrich(db, *, batch_size=100):
                 count += 1
 
 
-def property_history(db, prop_id, params):
+def property_history(db, prop_id, params, *, export=None):
     prop_id = positive(prop_id, "property")
     with db.connection() as conn:
         db._property(conn, prop_id)
@@ -123,5 +127,7 @@ def property_history(db, prop_id, params):
             src.name AS source_name, coalesce(sf.missing,0) AS missing""",
             """FROM documents d JOIN versions v ON v.document_id=d.id
             LEFT JOIN source_files sf ON sf.version_id=v.id LEFT JOIN sources src ON src.id=sf.source_id""",
-            ["d.property_id=?"], [prop_id], "v.added_at DESC, v.id DESC")
+            ["d.property_id=?"], [prop_id], "v.added_at DESC, v.id DESC", export=export)
+        if export is not None:
+            return history
         return {**history, "stats": stats}

@@ -105,6 +105,7 @@ async function refresh() {
   if(section==="property"&&property&&!$("#propertyStats").hasChildNodes())loadPropertyHistory(property.id);
   const current=++requestId;
   const params=filters();
+  $("#exportCsv").disabled=true;
   if(section==="calvert")return refreshCounty(current,params);
   const active=fields.slice(0,-1).filter(k=>params.has(k));
   const extra=active.filter(k=>!["category","format"].includes(k)).length + Number(params.get("property_id")==="none");
@@ -121,7 +122,10 @@ async function refresh() {
     if (page>1 && !data.items.length) {page=1;return refresh();}
     const filtered=!!(params.get("q")||active.length||extra);
     const empty = !data.total && !filtered && section==="documents" && location.hash!=="#cad";
-    $("#controls").hidden=propMode()||empty;
+    $("#controls").hidden=empty;
+    $("#controls").classList.toggle("propertyTools",propMode());
+    $("#exportCsv").textContent="Export CSV ("+data.total.toLocaleString()+")";
+    $("#exportCsv").disabled=!data.total;
     if (!data.total) {
       $("#results").innerHTML=empty?welcome():location.hash==="#cad"&&!filtered?'<div class="empty"><h2>No DWG or DXF drawings yet</h2><p>Link a project folder or add a drawing to begin.</p><a class="secondary" href="#sources">View sources</a></div>':noResults(filtered);
     } else if(propMode()) {
@@ -197,7 +201,10 @@ function pairs(entries) {
     '<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join("")+'</dl>';
 }
 async function route() {
-  ++requestId;
+  const ticket=++requestId;
+  const restore=takeSavedView(location.hash);
+  $("#savedBar").hidden=true;
+  $("#controls").hidden=true;
   clearTimeout(timer);
   $$("dialog").reverse().forEach(el=>el.close());
   clearFilters();
@@ -205,7 +212,7 @@ async function route() {
   if(typeof countyTimer!=="undefined")clearTimeout(countyTimer);
   if(typeof mapDestroy==="function")mapDestroy();
   const directory=location.hash.match(/^#calvert(?:\/(\d{2}-\d{6}))?$/);
-  const mapMatch=location.hash.match(/^#map(?:\/(\d{2}-\d{6}))?$/);
+  const mapMatch=location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-\d{4,18}))?$/);
   $("#propertyTabs").hidden=location.hash!=="#properties"&&!directory&&!mapMatch;
   $("#countyStatus").hidden=!directory;
   $("#mapContainer").hidden=!mapMatch;
@@ -263,7 +270,7 @@ async function route() {
       $("#mapContainer").innerHTML='<div class="empty"><h2>Restart Sitefile to enable the property map.</h2></div>';
       return;
     }
-    return mapPage($("#mapContainer"),mapMatch[1]||"");
+    return mapPage($("#mapContainer"),mapMatch[2]||"",mapMatch[1]||(mapMatch[2]?"calvert":""));
   }
   if(directory){
     $("#heading").textContent="Calvert County directory";
@@ -299,7 +306,8 @@ async function route() {
       $("#property").innerHTML=propertyOverview(p);
     } catch(e) {renderError(e);return;}
   }
-  const routeId=requestId;
+  $("#source_id").innerHTML='<option value="">All sources</option>';
+  const routeId=ticket;
   try {
     const roots=await request("sources");
     if (routeId!==requestId) return;
@@ -311,6 +319,13 @@ async function route() {
       $("#more").setAttribute("aria-expanded","true");
     }
   } catch(err) {toast(err.message);}
+  if(ticket!==requestId)return;
+  if(restore && !restoreSavedView(restore)){
+    $("#results").innerHTML='<div class="empty"><h2>Saved filter unavailable</h2><p>Review your source and filter settings before running this search.</p><a href="#workflows">Manage saved searches</a></div>';
+    $("#count").textContent="";
+    $("#pager").replaceChildren();
+    return;
+  }
   document.title=$("#heading").textContent+" · Sitefile"+(demo?" sample":"");
   if(typeof loadSavedSearchBar==="function")loadSavedSearchBar($("#savedBar"),section);
   window.scrollTo(0,0);
@@ -612,6 +627,8 @@ function bind() {
     clearTimeout(timer);
     $("#clear").hidden=!$("#search").value;
     $("kbd").hidden=!$("#clear").hidden;
+    $("#exportCsv").disabled=true;
+    ++requestId;
     page=1; timer=setTimeout(refresh,180);
   };
   $("#clear").onclick=()=>{$("#search").value="";$("#search").focus();page=1;refresh();};

@@ -93,7 +93,9 @@ function propertyOverview(p) {
         ["County",p.county],["Owner / client",p.owner],["Library ID",String(p.id)],["Notes",p.notes]])}
       </div><div id="propertyStats"></div>
     </div>
-    ${p.calvert_account?'<div class="buttons"><a class="text countyLink" href="#calvert/'+p.calvert_account+'">View Calvert County record '+icon("right")+'</a><a class="text countyLink" href="#map/'+p.calvert_account+'">'+icon("map")+'View on map '+icon("right")+'</a></div>':""}
+    ${p.map_account ? `<div class="buttons">
+      ${p.calvert_account ? `<a class="text countyLink" href="#calvert/${esc(p.calvert_account)}">View Calvert County record ${icon("right")}</a>` : ""}
+      <a class="text countyLink" href="#map/${esc(p.map_county)}/${esc(p.map_account)}">${icon("map")}View on map ${icon("right")}</a></div>` : ""}
     <details id="historyPanel"><summary>Document history</summary>
       <div id="historyBody"></div></details>
     </section>`;

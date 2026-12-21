@@ -136,18 +136,53 @@ def query_terms(value):
     return " AND ".join(f'"{token}"*' for token in tokens)
 
 
+def search_filter(conn, query, *, documents=False):
+    """Keep literal results and expand whole subdivision aliases, preserving other words."""
+    groups = {"": [query_terms(query)]}
+    import maryland
+    for alias, canonical, slug in conn.execute("SELECT alias,canonical,county_slug FROM subdivision_aliases ORDER BY id"):
+        for source, target in ((alias, canonical), (canonical, alias)):
+            pattern = r"(?<!\w)" + re.escape(source) + r"(?!\w)"
+            expanded = re.sub(pattern, lambda _: target, query, flags=re.I)
+            if expanded == query:
+                continue
+            if len(expanded) <= 300:
+                term = query_terms(expanded)
+                if term and term not in groups.setdefault(slug, []):
+                    groups[slug].append(term)
+    table, column, prop = (("doc_search", "d.id", "d.property_id") if documents
+                           else ("property_search", "p.id", "p.id"))
+    # Limit only the expanded branch. A county name in OCR text is not a jurisdiction.
+    conditions, args = [], []
+    for slug, terms in groups.items():
+        condition = f"{column} IN (SELECT rowid FROM {table} WHERE {table} MATCH ?)"
+        args.append(" OR ".join(terms))
+        if slug:
+            names = maryland._COUNTY_MATCHERS[slug]
+            placeholders = ",".join("?" for _ in names)
+            condition += (f" AND {prop} IN (SELECT id FROM properties WHERE "
+                          f"lower(trim(county)) IN ({placeholders}) AND lower(trim(state)) IN ('','md','maryland'))")
+            args.extend(names)
+        conditions.append("(" + condition + ")")
+    return "(" + " OR ".join(conditions) + ")", args
+
+
 def positive(value, name):
     if not re.fullmatch(r"[1-9]\d{0,17}", str(value)):
         raise AppError(f"Invalid {name}.")
     return int(value)
 
 
-def paged(conn, params, columns, source, clauses, args, order, *, count_source=None):
+def paged(conn, params, columns, source, clauses, args, order, *, count_source=None, export=None):
     limit = min(positive(params.get("limit", 40), "page size"), 100)
     page = positive(params.get("page", 1), "page")
     if page > 10_000_000:
         raise AppError("Invalid page.")
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    if export is not None:
+        sql = f"SELECT {columns} {source}{where} ORDER BY {order}"
+        rows = conn.stream(sql, args) if hasattr(conn, "stream") else conn.execute(sql, args)
+        return export(dict(row) for row in rows)
     total = conn.execute(f"SELECT count(*) {count_source or source}{where}", args).fetchone()[0]
     rows = conn.execute(f"SELECT {columns} {source}{where} ORDER BY {order} LIMIT ? OFFSET ?",
                         [*args, limit, (page - 1) * limit])
@@ -228,16 +263,16 @@ class Library:
         with self.connection() as conn:
             return self._property(conn, prop_id)
 
-    def search_properties(self, params):
+    def search_properties(self, params, *, export=None):
         clauses, args = [], []
         terms = query_terms(params.get("q", ""))
-        if terms:
-            clauses.append("p.id IN (SELECT rowid FROM property_search WHERE property_search MATCH ?)")
-            args.append(terms)
         with self.connection() as conn:
+            if terms:
+                clause, args = search_filter(conn, params["q"])
+                clauses.append(clause)
             return paged(conn, params, """p.*, (SELECT count(*) FROM documents WHERE property_id=p.id)
                          AS document_count""", "FROM properties p", clauses, args,
-                         "coalesce(nullif(p.address,''), p.parcel_id) COLLATE NOCASE, p.id")
+                         "coalesce(nullif(p.address,''), p.parcel_id) COLLATE NOCASE, p.id", export=export)
 
     def create_property(self, meta):
         return self._save_property(None, meta)
@@ -250,6 +285,8 @@ class Library:
             return self.save_property_in(conn, prop_id, meta)
 
     def save_property_in(self, conn, prop_id, meta):
+        from matching import invalidate
+        invalidate(conn)
         # Imports use the same transaction for duplicate checks and creation.
         old = self._property(conn, prop_id) if prop_id is not None else {}
         fields = {key: clean(meta.get(key, old.get(key, "")), limit)
@@ -317,12 +354,9 @@ class Library:
         with self.connection() as conn:
             return self._document(conn, doc_id)
 
-    def search_documents(self, params):
+    def search_documents(self, params, *, export=None):
         clauses, args = [], []
         terms = query_terms(params.get("q", ""))
-        if terms:
-            clauses.append("d.id IN (SELECT rowid FROM doc_search WHERE doc_search MATCH ?)")
-            args.append(terms)
         for key, column in (("category", "d.category"), ("format", "v.format"),
                             ("storage", "v.storage"), ("project_number", "d.project_number")):
             if params.get(key):
@@ -372,9 +406,13 @@ class Library:
             # Skip the per-document current-version and property joins for counts
             # whenever filters only touch document metadata or the full-text index.
             need_files = drawings or pdf_state == "unprocessed" or any(params.get(key) for key in ("format", "storage", "source_id", "missing", "coverage"))
-            result = paged(conn, params, DOC_COLUMNS, DOC_JOIN, clauses, args, order + ", d.id DESC",
-                           count_source=None if need_files else "FROM documents d")
             if terms:
+                clause, search_args = search_filter(conn, params["q"], documents=True)
+                clauses.append(clause)
+                args.extend(search_args)
+            result = paged(conn, params, DOC_COLUMNS, DOC_JOIN, clauses, args, order + ", d.id DESC",
+                           count_source=None if need_files else "FROM documents d", export=export)
+            if terms and export is None:
                 from pdf_index import attach_hits
                 attach_hits(conn, result["items"], params["q"])
             return result
@@ -401,6 +439,9 @@ class Library:
 
     def _insert(self, conn, meta, filename, now):
         fields = self._metadata(conn, meta, filename=filename)
+        if fields["property_id"] and fields["project_number"]:
+            from matching import invalidate
+            invalidate(conn)
         return conn.execute("""INSERT INTO documents
               (title,project_number,category,tags,notes,doc_date,property_id,created_at,updated_at)
               VALUES (?,?,?,?,?,?,?,?,?)""", (*fields.values(), now, now)).lastrowid
@@ -428,6 +469,8 @@ class Library:
                 conn.execute(f"UPDATE documents SET {assignments}, updated_at=? WHERE id=?",
                              (*fields.values(), timestamp(), doc_id))
                 if old["project_number"] != fields["project_number"] or old["property_id"] != fields["property_id"]:
+                    from matching import invalidate
+                    invalidate(conn)
                     conn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
                 if old["property_id"] and old["project_number"] and (
                         old["project_number"] != fields["project_number"] or

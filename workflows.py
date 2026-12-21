@@ -9,6 +9,10 @@ import re
 from library import AppError, clean, positive, timestamp
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS project_states (
+    project_key TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('active','closed'))
+);
+CREATE INDEX IF NOT EXISTS documents_project_watch ON documents(lower(trim(project_number)),updated_at);
 CREATE TABLE IF NOT EXISTS saved_searches (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -41,8 +45,8 @@ CREATE TABLE IF NOT EXISTS subdivision_aliases (
 """
 
 _ALLOWED_FILTERS = {"category", "format", "storage", "source_id", "coverage", "pdf_state",
-                    "from", "to", "project_number", "sort", "unassigned", "drawings", "status"}
-_MAX_EXPORT_ROWS = 5000
+                    "from", "to", "project_number", "sort", "unassigned", "drawings", "starred", "property_id", "status"}
+
 
 
 def _csv_cell(value) -> str:
@@ -52,13 +56,22 @@ def _csv_cell(value) -> str:
     return text
 
 
-def _build_csv(headers: list[str], rows: list[list]) -> bytes:
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(headers)
-    for row in rows:
+def _write_csv(output, headers, rows):
+    # Encode each row separately, writing a single UTF-8 BOM for Excel.
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    output.write(b"\xef\xbb\xbf")
+    count = 0
+    def write(row):
+        buffer.seek(0)
+        buffer.truncate()
         writer.writerow([_csv_cell(v) for v in row])
-    return buf.getvalue().encode("utf-8-sig")
+        output.write(buffer.getvalue().encode("utf8"))
+    write(headers)
+    for row in rows:
+        write(row)
+        count += 1
+    return count
 
 
 # --- Saved searches ---
@@ -134,85 +147,74 @@ def delete_saved_search(db, search_id):
         return {"id": sid, "deleted": True}
 
 
+def set_project_state(db, meta):
+    key = clean(meta.get("project", ""), 120).lower()
+    state = meta.get("state")
+    if not key or state not in ("active", "closed", "auto"):
+        raise AppError("Choose a project number and a valid status.")
+    with db.connection(write=True) as conn:
+        if state == "auto":
+            conn.execute("DELETE FROM project_states WHERE project_key=?", (key,))
+        else:
+            conn.execute("""INSERT INTO project_states(project_key,state) VALUES(?,?)
+                ON CONFLICT(project_key) DO UPDATE SET state=excluded.state""", (key, state))
+    return {"project": key, "state": state}
+
+
 # --- Watchlists & live change alerts ---
+
+def _watch_query(watch):
+    from matching import _FROM, _PENDING
+    kind, key = watch["kind"], watch["target_key"]
+    field = {"property": "d.property_id=?", "source": "sf.source_id=?",
+             "project": "lower(trim(d.project_number))=lower(?)"}[kind]
+    value = key if kind == "project" else int(key)
+    args = [watch["last_seen_at"], value]
+    sql = f"""SELECT d.id,d.title,d.updated_at, v.filename,
+                CASE WHEN d.updated_at>? THEN 1 ELSE 0 END AS changed,
+                coalesce(sf.missing,0) AS missing,
+                CASE WHEN pj.state='failed' THEN 1 ELSE 0 END AS failed, 0 AS pending
+             FROM documents d
+             JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+             LEFT JOIN source_files sf ON sf.version_id=v.id
+             LEFT JOIN sources src ON src.id=sf.source_id
+             LEFT JOIN pdf_jobs pj ON pj.version_id=v.id
+             WHERE {field} AND coalesce(src.state,'')<>'disabled'"""
+    if kind == "property":
+        sql += f""" UNION ALL SELECT d.id,d.title,d.updated_at,v.filename,0,0,0,1
+                    {_FROM} WHERE m.property_id=? AND {_PENDING}"""
+        args.append(value)
+    return sql, args
+
 
 def list_watchlists(db):
     items = []
-    total_alerts = 0
     with db.connection() as conn:
-        rows = list(conn.execute(
-            "SELECT id,kind,target_key,label,last_seen_at,created_at FROM watchlists ORDER BY id DESC"
-        ))
-        for row in rows:
-            kind, key, seen = row["kind"], row["target_key"], row["last_seen_at"]
-            new_docs = missing = failed_pdf = pending = 0
-            if kind == "property":
-                if not re.fullmatch(r"[1-9]\d{0,17}", key):
-                    continue
-                pid = int(key)
-                new_docs = conn.execute(
-                    "SELECT count(*) FROM documents WHERE property_id=? AND updated_at>?", (pid, seen)
-                ).fetchone()[0]
-                missing = conn.execute(
-                    """SELECT count(*) FROM documents d
-                       JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-                       LEFT JOIN source_files sf ON sf.version_id=v.id
-                       WHERE d.property_id=? AND coalesce(sf.missing,0)=1""", (pid,)
-                ).fetchone()[0]
-                failed_pdf = conn.execute(
-                    "SELECT count(*) FROM documents d JOIN pdf_jobs pj ON pj.document_id=d.id "
-                    "WHERE d.property_id=? AND pj.state='failed'", (pid,)
-                ).fetchone()[0]
-                pending = conn.execute(
-                    """SELECT count(*) FROM match_candidates m
-                       JOIN documents d ON d.id=m.document_id
-                       JOIN properties p ON p.id=m.property_id
-                       WHERE m.property_id=? AND m.decision='pending'
-                         AND d.property_id IS NULL AND p.updated_at=m.property_updated""", (pid,)
-                ).fetchone()[0]
-            elif kind == "project":
-                new_docs = conn.execute(
-                    "SELECT count(*) FROM documents WHERE lower(trim(project_number))=lower(?) AND updated_at>?",
-                    (key, seen),
-                ).fetchone()[0]
-                missing = conn.execute(
-                    """SELECT count(*) FROM documents d
-                       JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-                       LEFT JOIN source_files sf ON sf.version_id=v.id
-                       WHERE lower(trim(d.project_number))=lower(?) AND coalesce(sf.missing,0)=1""", (key,)
-                ).fetchone()[0]
-                failed_pdf = conn.execute(
-                    "SELECT count(*) FROM documents d JOIN pdf_jobs pj ON pj.document_id=d.id "
-                    "WHERE lower(trim(d.project_number))=lower(?) AND pj.state='failed'", (key,)
-                ).fetchone()[0]
-            elif kind == "source":
-                if not re.fullmatch(r"[1-9]\d{0,17}", key):
-                    continue
-                sid = int(key)
-                new_docs = conn.execute(
-                    """SELECT count(*) FROM documents d
-                       JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-                       JOIN source_files sf ON sf.version_id=v.id
-                       WHERE sf.source_id=? AND d.updated_at>?""", (sid, seen)
-                ).fetchone()[0]
-                missing = conn.execute(
-                    "SELECT count(*) FROM source_files WHERE source_id=? AND missing=1", (sid,)
-                ).fetchone()[0]
-                failed_pdf = conn.execute(
-                    """SELECT count(*) FROM source_files sf
-                       JOIN versions v ON v.id=sf.version_id
-                       JOIN pdf_jobs pj ON pj.version_id=v.id
-                       WHERE sf.source_id=? AND pj.state='failed'""", (sid,)
-                ).fetchone()[0]
-            alerts = new_docs + missing + failed_pdf + pending
-            total_alerts += alerts
-            items.append({
-                "id": row["id"], "kind": kind, "target_key": key, "label": row["label"],
-                "last_seen_at": seen, "created_at": row["created_at"],
-                "new_docs": new_docs, "missing": missing, "failed_pdf": failed_pdf,
-                "pending": pending, "alerts": alerts,
-            })
-    return {"items": items, "total_alerts": total_alerts}
+        rows = conn.execute("""SELECT w.*,coalesce(p.state,'auto') AS project_state
+            FROM watchlists w LEFT JOIN project_states p
+            ON w.kind='project' AND p.project_key=lower(w.target_key) ORDER BY w.id DESC""")
+        for row in list(rows):
+            query, args = _watch_query(row)
+            counts = conn.execute(f"""SELECT count(*) FILTER (WHERE changed=1),
+                count(*) FILTER (WHERE missing=1), count(*) FILTER (WHERE failed=1),
+                count(*) FILTER (WHERE pending=1) FROM ({query}) AS issues""", args).fetchone()
+            changed, missing, failed, pending = counts
+            items.append(dict(dict(row), new_docs=changed, alerts=changed, missing=missing,
+                              failed_pdf=failed, pending=pending, unresolved=missing+failed+pending))
+    return dict(items=items, total_alerts=sum(w["alerts"] for w in items),
+                total_unresolved=sum(w["unresolved"] for w in items))
+
+
+def watch_details(db, watch_id, params):
+    from library import paged
+    with db.connection() as conn:
+        row = conn.execute("SELECT * FROM watchlists WHERE id=?", (watch_id,)).fetchone()
+        if not row:
+            raise AppError("Watch not found.", 404)
+        sql, args = _watch_query(row)
+        return paged(conn, params, "*", f"FROM ({sql}) AS watched",
+                     ["(changed=1 OR missing=1 OR failed=1 OR pending=1)"],
+                     args, "updated_at DESC,id DESC")
 
 
 def add_watchlist(db, meta):
@@ -273,50 +275,72 @@ def delete_watchlist(db, watch_id):
 # --- Subdivision alias dictionary ---
 
 def _alias_key(text: str) -> str:
-    return re.sub(r"[^\w]+", " ", text.casefold()).strip()
+    from matching import _words
+    return " ".join(_words(text))
 
 
 def load_alias_map(conn) -> dict[str, str]:
-    """Return normalized alias -> normalized canonical subdivision name."""
-    try:
-        rows = conn.execute("SELECT alias, canonical FROM subdivision_aliases")
-        return {_alias_key(r["alias"]): _alias_key(r["canonical"]) for r in rows}
-    except Exception:
-        return {}
+    return {_alias_key(alias): _alias_key(canonical)
+            for alias, canonical in conn.execute("SELECT alias,canonical FROM subdivision_aliases")}
 
 
 def list_subdivision_aliases(db):
     with db.connection() as conn:
-        rows = conn.execute("SELECT id,alias,canonical,created_at FROM subdivision_aliases ORDER BY lower(alias)")
+        rows = conn.execute("SELECT id,alias,canonical,county_slug,created_at FROM subdivision_aliases ORDER BY lower(alias)")
         return {"items": [dict(r) for r in rows]}
 
 
-def add_subdivision_alias(db, meta):
+def add_subdivision_alias(db, meta, *, preview=False):
+    import maryland
+    scope = clean(meta.get("county_slug", ""), 30)
+    if scope and scope not in maryland.COUNTIES:
+        raise AppError("Choose a supported Maryland county.")
     alias = clean(meta.get("alias", ""), 120)
     canonical = clean(meta.get("canonical", ""), 200)
     if not alias or not canonical:
         raise AppError("Enter both an abbreviation/nickname and the full subdivision name.")
+    if not _alias_key(alias) or not _alias_key(canonical):
+        raise AppError("Use letters or digits in each name.")
     if _alias_key(alias) == _alias_key(canonical):
         raise AppError("Alias and full subdivision name must be different.")
     now = timestamp()
     norm_alias = _alias_key(alias)
+    if preview:
+        samples = []
+        count = 0
+        with db.connection() as conn:
+            prior = conn.execute("SELECT canonical,county_slug FROM subdivision_aliases WHERE lower(alias)=lower(?)",
+                                 (alias,)).fetchone()
+            for prop in conn.execute("""SELECT id,county,state,subdivision,lot,address
+                                      FROM properties WHERE subdivision<>'' ORDER BY id"""):
+                if scope and maryland.county_slug_for_property(prop) != scope:
+                    continue
+                if _alias_key(prop["subdivision"]) == _alias_key(canonical):
+                    count += 1
+                    if len(samples) < 6:
+                        samples.append(dict(prop))
+        return {"total": count, "samples": samples, "prior": dict(prior) if prior else None}
     with db.connection(write=True) as conn:
+        from matching import invalidate
+        invalidate(conn)
         existing = conn.execute("SELECT id FROM subdivision_aliases WHERE lower(alias)=lower(?)", (alias,)).fetchone()
         if existing:
-            conn.execute("UPDATE subdivision_aliases SET alias=?, canonical=? WHERE id=?",
-                         (alias, canonical, existing["id"]))
+            conn.execute("UPDATE subdivision_aliases SET alias=?, canonical=?,county_slug=? WHERE id=?",
+                         (alias, canonical, scope, existing["id"]))
             aid = existing["id"]
         else:
             aid = conn.execute(
-                "INSERT INTO subdivision_aliases(alias,canonical,created_at) VALUES(?,?,?)",
-                (alias, canonical, now),
+                "INSERT INTO subdivision_aliases(alias,canonical,created_at,county_slug) VALUES(?,?,?,?)",
+                (alias, canonical, now, scope),
             ).lastrowid
-    return {"id": aid, "alias": alias, "canonical": canonical, "key": norm_alias, "created_at": now}
+    return {"id": aid, "alias": alias, "canonical": canonical, "key": norm_alias, "county_slug": scope, "created_at": now}
 
 
 def delete_subdivision_alias(db, alias_id):
     aid = positive(alias_id, "subdivision alias")
     with db.connection(write=True) as conn:
+        from matching import invalidate
+        invalidate(conn)
         row = conn.execute("DELETE FROM subdivision_aliases WHERE id=? RETURNING id", (aid,)).fetchone()
         if not row:
             raise AppError("Subdivision alias not found.", 404)
@@ -325,71 +349,56 @@ def delete_subdivision_alias(db, alias_id):
 
 # --- Safe CSV exports ---
 
-def export_documents_csv(db, params) -> bytes:
-    all_rows = []
-    page = 1
-    while len(all_rows) < _MAX_EXPORT_ROWS:
-        result = db.search_documents({**params, "page": str(page), "limit": "100"})
-        items = result["items"]
-        if not items:
-            break
-        all_rows.extend(items)
-        if page * 100 >= result["total"]:
-            break
-        page += 1
+def export_documents_csv(db, params, *, output=None):
     headers = ["ID", "Title", "Filename", "Type", "Format", "Project No.", "Revision",
                "Document Date", "Address", "Parcel ID", "Subdivision", "Lot", "Block",
                "Section", "Source", "Storage", "Missing", "Path / Tags"]
-    rows = [[
-        d["id"], d["title"], d["filename"], d["category"], d["format"],
-        d["project_number"], d["revision"], d["doc_date"], d.get("address", ""),
-        d.get("parcel_id", ""), d.get("subdivision", ""), d.get("lot", ""),
-        d.get("block", ""), d.get("section", ""), d.get("source_name", ""),
-        d["storage"], "Yes" if d.get("missing") else "No",
-        d.get("source_path") or d.get("tags", ""),
-    ] for d in all_rows[:_MAX_EXPORT_ROWS]]
-    return _build_csv(headers, rows)
+    stream = output if output is not None else io.BytesIO()
+
+    def write(records):
+        rows = ([
+            d["id"], d["title"], d["filename"], d["category"], d["format"],
+            d["project_number"], d["revision"], d["doc_date"], d.get("address", ""),
+            d.get("parcel_id", ""), d.get("subdivision", ""), d.get("lot", ""),
+            d.get("block", ""), d.get("section", ""), d.get("source_name", ""),
+            d["storage"], "Yes" if d.get("missing") else "No",
+            d.get("source_path") or d.get("tags", ""),
+        ] for d in records)
+        return _write_csv(stream, headers, rows)
+
+    count = db.search_documents(params, export=write)
+    return stream.getvalue() if output is None else count
 
 
-def export_properties_csv(db, params) -> bytes:
-    all_rows = []
-    page = 1
-    while len(all_rows) < _MAX_EXPORT_ROWS:
-        result = db.search_properties({**params, "page": str(page), "limit": "100"})
-        items = result["items"]
-        if not items:
-            break
-        all_rows.extend(items)
-        if page * 100 >= result["total"]:
-            break
-        page += 1
+def export_properties_csv(db, params, *, output=None):
     headers = ["ID", "Address", "City", "State", "ZIP", "County", "Parcel ID",
                "Owner / Client", "Subdivision", "Lot", "Block", "Section", "Files", "Updated"]
-    rows = [[
-        p["id"], p["address"], p["city"], p["state"], p["zip"], p["county"],
-        p["parcel_id"], p["owner"], p.get("subdivision", ""), p.get("lot", ""),
-        p.get("block", ""), p.get("section", ""), p.get("document_count", 0), p["updated_at"],
-    ] for p in all_rows[:_MAX_EXPORT_ROWS]]
-    return _build_csv(headers, rows)
+    stream = output if output is not None else io.BytesIO()
+
+    def write(records):
+        rows = ([
+            p["id"], p["address"], p["city"], p["state"], p["zip"], p["county"],
+            p["parcel_id"], p["owner"], p.get("subdivision", ""), p.get("lot", ""),
+            p.get("block", ""), p.get("section", ""), p.get("document_count", 0), p["updated_at"],
+        ] for p in records)
+        return _write_csv(stream, headers, rows)
+
+    count = db.search_properties(params, export=write)
+    return stream.getvalue() if output is None else count
 
 
-def export_property_history_csv(db, property_id: int) -> bytes:
+def export_property_history_csv(db, property_id: int, *, output=None):
     import organization
-    all_rows = []
-    page = 1
-    while len(all_rows) < _MAX_EXPORT_ROWS:
-        res = organization.property_history(db, property_id, {"page": str(page), "limit": "100"})
-        items = res["items"]
-        if not items:
-            break
-        all_rows.extend(items)
-        if page * 100 >= res["total"]:
-            break
-        page += 1
     headers = ["Document ID", "Filename", "Type", "Project No.", "Revision",
                "Storage", "Source", "Missing", "Added At"]
-    rows = [[
-        v["id"], v["filename"], v["category"], v["project_number"], v["revision"],
-        v["storage"], v.get("source_name", ""), "Yes" if v.get("missing") else "No", v["added_at"],
-    ] for v in all_rows[:_MAX_EXPORT_ROWS]]
-    return _build_csv(headers, rows)
+    stream = output if output is not None else io.BytesIO()
+
+    def write(records):
+        rows = ([
+            v["id"], v["filename"], v["category"], v["project_number"], v["revision"],
+            v["storage"], v.get("source_name", ""), "Yes" if v.get("missing") else "No", v["added_at"],
+        ] for v in records)
+        return _write_csv(stream, headers, rows)
+
+    count = organization.property_history(db, property_id, {}, export=write)
+    return stream.getvalue() if output is None else count

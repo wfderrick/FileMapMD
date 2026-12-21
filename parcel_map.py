@@ -1,11 +1,9 @@
-"""Interactive Calvert County parcel map built on the local Maryland snapshot.
-
-Works offline without modifying source files, the county directory, or the catalog.
-"""
+"""Maryland parcel map, spatial county snapshots and optional online GIS layers."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, ExitStack, nullcontext
+from copy import copy
 import datetime as dt
 import json
 import math
@@ -14,6 +12,7 @@ import re
 import sqlite3
 import struct
 import threading
+import time
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -49,7 +48,7 @@ OVERLAY_LAYERS = {
     ),
     "contours": (
         "https://carto.nationalmap.gov/arcgis/rest/services/contours/MapServer/export"
-        "?bbox={bbox}&bboxSR=3857&imageSR=3857&size=256,256&layers=show:2&format=png32&transparent=true&f=image",
+        "?bbox={bbox}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image",
         "USGS contours",
     ),
     "easements": (
@@ -74,7 +73,7 @@ STATUS_ORDER = ("review", "pending", "active", "previous", "none")
 STATUS_LABELS = {
     "review": "Needs review",
     "pending": "Potential matches",
-    "active": "Active project",
+    "active": "Active or recently issued",
     "previous": "Previous work",
     "none": "No company records",
 }
@@ -341,9 +340,10 @@ class _Snapshot:
 
 class _SqlSnapshot:
     """Zero-RAM-bloat SQLite R-tree + FTS5 + binary blob snapshot for real counties."""
-    __slots__ = ("path", "county_slug", "county_short", "refreshed", "total", "bounds", "bg_bytes", "demo")
+    __slots__ = ("_reader", "path", "county_slug", "county_short", "refreshed", "total", "bounds", "bg_bytes", "demo")
 
     def __init__(self, path, county_slug: str, refreshed: str):
+        self._reader = None
         self.path = path
         self.county_slug = county_slug
         self.county_short = maryland.COUNTIES[county_slug]["short"]
@@ -366,6 +366,7 @@ class _SqlSnapshot:
         return {
             "parcel_id": account,
             "county_slug": self.county_slug,
+            "account_key": raw.get("account_key", ""),
             "county": raw.get("county") or self.county_short,
             "address": addr,
             "unit": raw.get("unit", ""),
@@ -389,16 +390,55 @@ class _SqlSnapshot:
         }
 
     def _connect(self):
-        return sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=5)
+        return sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+
+    def read_view(self, stack):
+        # Share the immutable coordinate buffer, never a connection across requests.
+        view = copy(self)
+        view._reader = stack.enter_context(closing(self._connect()))
+        view._reader.execute("BEGIN")
+        return view
+
+    def _connection(self):
+        return nullcontext(self._reader) if self._reader is not None else closing(self._connect())
+
+    def accounts(self, bounds=None, query=""):
+        with self._connection() as conn:
+            if query:
+                terms = maryland._terms(query)
+                if not terms:
+                    return set()
+                rows = conn.execute("""SELECT a.account FROM directory_search s
+                    JOIN accounts a ON a.rowid=s.rowid WHERE directory_search MATCH ?
+                    AND a.lat IS NOT NULL""", (terms,))
+            elif bounds:
+                rows = conn.execute("""SELECT a.account FROM parcel_rtree r
+                    JOIN accounts a ON a.rowid=r.id WHERE r.max_lon>=? AND r.min_lon<=?
+                    AND r.max_lat>=? AND r.min_lat<=?""", bounds)
+            else:
+                rows = conn.execute("SELECT account FROM accounts WHERE lat IS NOT NULL")
+            return {r[0] for r in rows}
+
+    def records_for(self, accounts):
+        records = {}
+        if accounts:
+            with self._connection() as conn:
+                for batch in _batches(accounts):
+                    sql = """SELECT account,address,city,record,lat,lon,subdivision_name,
+                        parsed_lot,parsed_block,parsed_section,parsed_plat FROM accounts
+                        WHERE account IN (""" + ",".join("?" for _ in batch) + ")"
+                    for row in conn.execute(sql, batch):
+                        records[row[0]] = self._row_to_rec(row)
+        return records
 
     def contains(self, pan: str) -> bool:
-        with closing(self._connect()) as conn:
+        with self._connection() as conn:
             return conn.execute(
                 "SELECT 1 FROM accounts WHERE account=? AND lat IS NOT NULL LIMIT 1", (pan,)
             ).fetchone() is not None
 
     def get(self, pan: str):
-        with closing(self._connect()) as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT account,address,city,record,lat,lon,subdivision_name,"
                 "parsed_lot,parsed_block,parsed_section,parsed_plat "
@@ -410,7 +450,7 @@ class _SqlSnapshot:
         items = []
         total = 0
         truncated = False
-        with closing(self._connect()) as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT a.account,a.address,a.city,a.record,a.lat,a.lon,a.subdivision_name,"
                 "a.parsed_lot,a.parsed_block,a.parsed_section,a.parsed_plat "
@@ -438,7 +478,7 @@ class _SqlSnapshot:
         items = []
         total = 0
         truncated = False
-        with closing(self._connect()) as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT a.account,a.address,a.city,a.record,a.lat,a.lon,a.subdivision_name,"
                 "a.parsed_lot,a.parsed_block,a.parsed_section,a.parsed_plat "
@@ -462,7 +502,7 @@ class _SqlSnapshot:
         cos_lat = max(0.2, math.cos(math.radians(lat)))
         dlon = radius_ft / (FEET_PER_DEG_LAT * cos_lat)
         out = []
-        with closing(self._connect()) as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT a.account,a.address,a.city,a.record,a.lat,a.lon,a.subdivision_name,"
                 "a.parsed_lot,a.parsed_block,a.parsed_section,a.parsed_plat "
@@ -483,7 +523,7 @@ class _SqlSnapshot:
         dlon = max_dist / (FEET_PER_DEG_LAT * max(0.2, math.cos(math.radians(lat))))
         best_rec = None
         best_dist = max_dist
-        with closing(self._connect()) as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT a.account,a.address,a.city,a.record,a.lat,a.lon,a.subdivision_name,"
                 "a.parsed_lot,a.parsed_block,a.parsed_section,a.parsed_plat "
@@ -518,7 +558,26 @@ def _normalize_pan(value: str) -> str:
         return ""
 
 
-def _property_metrics(db, active_days: int, demo: bool, snaps):
+def _batches(values):
+    values = list(values)
+    for offset in range(0, len(values), 400):
+        yield values[offset:offset + 400]
+
+
+def _property_rows(conn, allowed):
+    select = "SELECT id, parcel_id, county, state FROM properties"
+    if sum(map(len, allowed.values())) > 5000:
+        yield from conn.execute(select)
+        return
+    codes = {prefix + pan.replace("-", "") for slug, pans in allowed.items()
+             for pan in pans for prefix in ("", maryland.COUNTIES[slug]["code"])}
+    for batch in _batches(codes):
+        placeholders = ",".join("?" for _ in batch)
+        yield from conn.execute(select + f"""
+            WHERE replace(replace(replace(trim(parcel_id),'-',''),'.',''),' ','') IN ({placeholders})""", batch)
+
+
+def _property_metrics(db, active_days: int, demo: bool, snaps, allowed=None):
     """Build live per-parcel company metrics across one or more Maryland county snapshots.
 
     Accepts either a single snapshot (backwards compatible) or a {slug: snapshot} dict.
@@ -527,6 +586,11 @@ def _property_metrics(db, active_days: int, demo: bool, snaps):
     """
     multi = isinstance(snaps, dict)
     snap_map = snaps if multi else {"calvert": snaps}
+    if allowed is None:
+        allowed = {slug: snap.accounts() if isinstance(snap, _SqlSnapshot) else set(snap.by_account)
+                   for slug, snap in snap_map.items()}
+    if not any(allowed.values()):
+        return {}, {}
     today = dt.date.today()
     cutoff = (today - dt.timedelta(days=active_days)).isoformat()
     with db.connection() as conn:
@@ -535,7 +599,7 @@ def _property_metrics(db, active_days: int, demo: bool, snaps):
             for pan, pids in _demo_links(db, snap_map["calvert"].records).items():
                 key = ("calvert", pan) if multi else pan
                 by_key[key].extend(pids)
-        for row in conn.execute("SELECT id, parcel_id, county, state FROM properties"):
+        for row in _property_rows(conn, allowed):
             slug = maryland.county_slug_for_property(row)
             if not slug or slug not in snap_map:
                 continue
@@ -543,7 +607,7 @@ def _property_metrics(db, active_days: int, demo: bool, snaps):
             if not snap or not snap.total:
                 continue
             pan = maryland.normalize_county_account(slug, row["parcel_id"])
-            if pan and snap.contains(pan):
+            if pan and pan in allowed[slug]:
                 key = (slug, pan) if multi else pan
                 if row["id"] not in by_key[key]:
                     by_key[key].append(row["id"])
@@ -555,63 +619,70 @@ def _property_metrics(db, active_days: int, demo: bool, snaps):
 
         # Load document facts, missing flags, PDF failures, and pending suggestions.
         props_info = {}
-        placeholders = ",".join("?" for _ in all_pids)
-        for row in conn.execute(
-                f"SELECT id, address, parcel_id, city, state, owner, subdivision, lot, block, section "
-                f"FROM properties WHERE id IN ({placeholders})", all_pids):
-            props_info[row["id"]] = dict(row)
+        doc_stats = {}
+        for batch in _batches(all_pids):
+            placeholders = ",".join("?" for _ in batch)
+            for row in conn.execute(
+                    f"SELECT id, address, parcel_id, city, state, owner, subdivision, lot, block, section "
+                    f"FROM properties WHERE id IN ({placeholders})", batch):
+                props_info[row["id"]] = dict(row)
 
-        doc_stats = {pid: {
-            "documents": 0, "projects": set(), "missing": 0, "failed_pdf": 0,
-            "pending": 0, "review_matches": 0, "latest_date": "",
-            "categories": Counter(), "cad": 0,
-        } for pid in all_pids}
+            doc_stats.update({pid: {
+                "documents": 0, "projects": set(), "missing": 0, "failed_pdf": 0,
+                "pending": 0, "review_matches": 0, "latest_date": "",
+                "categories": Counter(), "cad": 0, "confirmed": False, "recent": False,
+            } for pid in batch})
 
-        rows = conn.execute(f"""
-            SELECT d.property_id, d.category, d.project_number, d.doc_date, d.updated_at,
-                   v.format, coalesce(sf.missing, 0) AS missing, coalesce(pj.state, '') AS pdf_state
-            FROM documents d
-            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-            LEFT JOIN source_files sf ON sf.version_id=v.id
-            LEFT JOIN sources src ON src.id=sf.source_id
-            LEFT JOIN pdf_jobs pj ON pj.document_id=d.id
-            WHERE d.property_id IN ({placeholders}) AND coalesce(src.state,'')<>'disabled'
-        """, all_pids)
-        for row in rows:
-            st = doc_stats[row["property_id"]]
-            st["documents"] += 1
-            if row["project_number"].strip():
-                st["projects"].add(row["project_number"].strip().lower())
-            if row["missing"]:
-                st["missing"] += 1
-            if row["pdf_state"] == "failed":
-                st["failed_pdf"] += 1
-            cat = row["category"] or "Other"
-            st["categories"][cat] += 1
-            if row["format"] == "CAD":
-                st["cad"] += 1
-            stamp = (row["doc_date"] or row["updated_at"][:10] or "")
-            if stamp > st["latest_date"]:
-                st["latest_date"] = stamp
+            rows = conn.execute(f"""
+                SELECT d.property_id, d.category, d.project_number, d.doc_date, ps.state AS project_state,
+                       v.format, coalesce(sf.missing, 0) AS missing, coalesce(pj.state, '') AS pdf_state
+                FROM documents d
+                LEFT JOIN project_states ps ON ps.project_key=lower(trim(d.project_number))
+                JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+                LEFT JOIN source_files sf ON sf.version_id=v.id
+                LEFT JOIN sources src ON src.id=sf.source_id
+                LEFT JOIN pdf_jobs pj ON pj.document_id=d.id
+                WHERE d.property_id IN ({placeholders}) AND coalesce(src.state,'')<>'disabled'
+            """, batch)
+            for row in rows:
+                st = doc_stats[row["property_id"]]
+                st["documents"] += 1
+                if row["project_number"].strip():
+                    st["projects"].add(row["project_number"].strip().lower())
+                if row["missing"]:
+                    st["missing"] += 1
+                if row["pdf_state"] == "failed":
+                    st["failed_pdf"] += 1
+                cat = row["category"] or "Other"
+                st["categories"][cat] += 1
+                if row["format"] == "CAD":
+                    st["cad"] += 1
+                stamp = row["doc_date"]
+                if row["project_state"] == "active":
+                    st["confirmed"] = True
+                elif not row["project_state"] and cutoff <= stamp <= today.isoformat():
+                    st["recent"] = True
+                if stamp > st["latest_date"]:
+                    st["latest_date"] = stamp
 
-        match_rows = conn.execute(f"""
-            SELECT m.property_id, m.confidence
-            FROM match_candidates m
-            JOIN documents d ON d.id=m.document_id
-            JOIN properties p ON p.id=m.property_id
-            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-            LEFT JOIN source_files sf ON sf.version_id=v.id
-            LEFT JOIN sources src ON src.id=sf.source_id
-            WHERE m.property_id IN ({placeholders})
-              AND m.decision='pending' AND d.property_id IS NULL AND v.storage='link'
-              AND p.updated_at=m.property_updated AND coalesce(sf.missing,0)=0
-              AND coalesce(src.state,'')<>'disabled'
-        """, all_pids)
-        for row in match_rows:
-            st = doc_stats[row["property_id"]]
-            st["pending"] += 1
-            if row["confidence"] == "Review":
-                st["review_matches"] += 1
+            match_rows = conn.execute(f"""
+                SELECT m.property_id, m.confidence
+                FROM match_candidates m
+                JOIN documents d ON d.id=m.document_id
+                JOIN properties p ON p.id=m.property_id
+                JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+                LEFT JOIN source_files sf ON sf.version_id=v.id
+                LEFT JOIN sources src ON src.id=sf.source_id
+                WHERE m.property_id IN ({placeholders})
+                  AND m.decision='pending' AND d.property_id IS NULL AND v.storage='link'
+                  AND p.updated_at=m.property_updated AND coalesce(sf.missing,0)=0
+                  AND coalesce(src.state,'')<>'disabled'
+            """, batch)
+            for row in match_rows:
+                st = doc_stats[row["property_id"]]
+                st["pending"] += 1
+                if row["confidence"] == "Review":
+                    st["review_matches"] += 1
 
     overlay = {}
     for pan, pids in by_pan.items():
@@ -646,14 +717,21 @@ def _property_metrics(db, active_days: int, demo: bool, snaps):
             status = "review"
         elif pending:
             status = "pending"
-        elif docs and latest_date >= cutoff:
+        elif any(doc_stats[pid]["confirmed"] or doc_stats[pid]["recent"] for pid in pids):
             status = "active"
         elif docs:
             status = "previous"
         else:
             status = "none"
 
+        confirmed = any(doc_stats[pid]["confirmed"] for pid in pids)
+        detail = STATUS_LABELS[status]
+        if status == "active":
+            detail = "Confirmed active project" if confirmed else "Recent issue date"
+        elif status == "previous" and not latest_date:
+            detail = "Work on file · date unknown"
         overlay[pan] = {
+            "status_detail": detail,
             "status": status,
             "property_ids": pids,
             "documents": docs,
@@ -731,17 +809,6 @@ def _latlon_to_tile(lat: float, lon: float, z: int):
     return max(0, min(n - 1, x)), max(0, min(n - 1, y))
 
 
-def _tiles_for_bounds(bounds: dict, min_z: int, max_z: int):
-    tiles = []
-    for z in range(min_z, max_z + 1):
-        x0, y0 = _latlon_to_tile(bounds["maxLat"], bounds["minLon"], z)
-        x1, y1 = _latlon_to_tile(bounds["minLat"], bounds["maxLon"], z)
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                tiles.append((z, x, y))
-    return tiles
-
-
 def _default_cache_limit() -> int:
     raw = os.environ.get("SITEFILE_MAP_CACHE_MB", str(DEFAULT_CACHE_MB))
     try:
@@ -761,24 +828,20 @@ def _tile_bbox_3857(z: int, x: int, y: int) -> str:
 def _compact_polygon_features(raw_json: bytes):
     """Strip MD iMAP GeoJSON down to compact {id, county, g} lot rings for fast caching and drawing."""
     payload = json.loads(raw_json)
+    if not isinstance(payload, dict) or not isinstance(payload.get("features"), list) or payload.get("error"):
+        raise ValueError("Invalid parcel response")
     items = []
-    for feat in payload.get("features") or []:
+    for feat in payload["features"]:
         props = feat.get("properties") or {}
         geom = feat.get("geometry") or {}
         acct = (props.get("ACCTID") or "").strip()
         jur = (props.get("JURSCODE") or "").strip().upper()
         if acct.upper() == "ROW" or acct.upper() == "NO ID":
             continue
-        county_slug = _JUR_TO_SLUG.get(jur, "calvert")
-        pan = ""
-        if len(acct) >= 8 and acct[:2] in _CODE_TO_SLUG and acct.isdigit():
-            county_slug = _CODE_TO_SLUG[acct[:2]]
-            body = acct[2:]
-            pan = f"{body[:2]}-{body[2:]}" if len(body) > 2 else body
-        elif re.fullmatch(r"05\d{8}", acct):
-            pan = acct[2:4] + "-" + acct[4:]
-        elif acct:
-            pan = _normalize_pan(acct)
+        county_slug = _JUR_TO_SLUG.get(jur) if jur else _CODE_TO_SLUG.get(acct[:2])
+        if not county_slug:
+            continue
+        pan = maryland.normalize_county_account(county_slug, acct)
         if not pan:
             continue
         gtype = geom.get("type")
@@ -789,14 +852,17 @@ def _compact_polygon_features(raw_json: bytes):
             rings = [[[round(pt[0], 6), round(pt[1], 6)] for pt in poly[0]] for poly in coords if poly]
         else:
             continue
-        items.append({"id": pan, "county": county_slug, "g": rings})
+        item = {"id": pan, "county": county_slug, "g": rings}
+        if re.fullmatch(r"[0-9]{8,20}", acct):
+            item["account_key"] = acct
+        items.append(item)
     return items
 
 
 def _fetch_parcels(params: dict) -> list[dict]:
     query = urlencode({
         **params,
-        "outFields": "ACCTID",
+        "outFields": "ACCTID,JURSCODE",
         "outSR": "4326",
         "returnGeometry": "true",
         "geometryPrecision": "6",
@@ -837,7 +903,7 @@ def _sample_lot_polygon(rec: dict):
         [round(lon - dlon * 0.95, 6), round(lat + dlat * 0.96, 6)],
         [round(lon - dlon, 6), round(lat - dlat, 6)],
     ]
-    return {"id": rec["parcel_id"], "g": [ring]}
+    return {"id": rec["parcel_id"], "county": "calvert", "g": [ring]}
 
 
 def _fetch_tile(url: str, magic: bytes) -> bytes:
@@ -871,13 +937,32 @@ class MapService:
         self._cache_key = None
         self._snapshot = None
         self._county_cache = {}
-        self._prefetch_lock = threading.Lock()
-        self._prefetch_stop = threading.Event()
-        self._prefetch_thread = None
-        self._prefetch_state = dict(
-            running=False, layer="", min_zoom=10, max_zoom=13,
-            done=0, total=0, downloaded=0, cached=0, failed=0, error="",
-        )
+        self._offline_file = db.data_dir / "map-offline"
+        self.force_offline = os.environ.get("SITEFILE_MAP_OFFLINE") == "1"
+        self.offline = self.force_offline or self._offline_file.exists()
+
+    def set_offline(self, enabled):
+        if not isinstance(enabled, bool) or self.force_offline and not enabled:
+            raise AppError("Offline mode is required or the setting is invalid.", 403)
+        with self._lock:
+            if enabled:
+                self._offline_file.touch()
+            else:
+                self._offline_file.unlink(missing_ok=True)
+            self.offline = enabled
+        return {"offline": enabled}
+
+    def _require_online(self, cache_only):
+        if self.offline or cache_only:
+            raise AppError("This layer is unavailable in the local cache.", 404)
+
+    def _usable(self, path, cache_only):
+        # Keep the original download time. Access time is used only for eviction.
+        try:
+            return path.is_file() and (cache_only or self.offline or
+                                       time.time() - path.stat().st_mtime < 7 * 86400)
+        except OSError:
+            return False
 
     def _directory_for(self, slug: str):
         if slug == "calvert" or self.hub is None:
@@ -900,8 +985,10 @@ class MapService:
         return slugs or ["calvert"]
 
     def _get_county_snapshot(self, slug: str) -> _Snapshot:
-        if slug == "calvert" or self.hub is None:
+        if slug == "calvert":
             return self._get_snapshot()
+        if self.hub is None or self.directory.demo:
+            return _Snapshot("", [])
         directory = self.hub.get(slug)
         st = directory.status()
         key = (str(directory.path), st["refreshed"], st["total"])
@@ -924,7 +1011,7 @@ class MapService:
             "downloaded": st["total"] > 0, **st,
         }]
 
-    def overlay_tile(self, layer: str, z: int, x: int, y: int):
+    def overlay_tile(self, layer: str, z: int, x: int, y: int, *, cache_only=False):
         """Return (png_bytes, 'image/png') for a cached transparent MD/FEMA GIS overlay tile."""
         spec = OVERLAY_LAYERS.get(layer)
         if spec is None or not (8 <= z <= 19):
@@ -937,13 +1024,14 @@ class MapService:
         if max_lat < b_min_lat or min_lat > b_max_lat or max_lon < b_min_lon or min_lon > b_max_lon:
             raise AppError("Overlays are limited to the Maryland region.", 403)
         magic = b"\x89PNG\r\n\x1a\n"
-        cache_path = self.tile_dir / "overlays" / layer / str(z) / str(x) / f"{y}.png"
-        if cache_path.is_file():
+        cache_path = self.tile_dir / "overlays" / "v2" / layer / str(z) / str(x) / f"{y}.png"
+        if self._usable(cache_path, cache_only):
             data = cache_path.read_bytes()
             if data.startswith(magic):
                 self._touch(cache_path)
                 return data, "image/png"
         url = spec[0].format(bbox=_tile_bbox_3857(z, x, y))
+        self._require_online(cache_only)
         data = self.tile_fetcher(url, magic)
         if len(data) > MAX_TILE_BYTES or not data.startswith(magic):
             raise AppError("Unexpected overlay tile response.", 502)
@@ -964,7 +1052,7 @@ class MapService:
 
     def _touch(self, path):
         try:
-            os.utime(path, None)
+            os.utime(path, (time.time(), path.stat().st_mtime))
         except OSError:
             pass
 
@@ -990,7 +1078,7 @@ class MapService:
                 rel = os.path.relpath(full, resolved_root)
                 layer = rel.split(os.sep, 1)[0]
                 if layer in CACHE_LAYERS:
-                    yield full, layer, st.st_size, st.st_mtime
+                    yield full, layer, st.st_size, st.st_atime
 
     def prune_cache(self, max_bytes: int | None = None):
         """Evict oldest cached tiles/polygons when total size exceeds the cap."""
@@ -1020,19 +1108,16 @@ class MapService:
             counts[layer]["bytes"] += size
             total_files += 1
             total_bytes += size
-        with self._prefetch_lock:
-            prefetch = dict(self._prefetch_state)
         return {
             "files": total_files,
             "bytes": total_bytes,
             "limit_mb": round(self.cache_limit_bytes / (1024 * 1024)),
             "layers": counts,
-            "prefetch": prefetch,
+            "offline": self.offline, "forced": self.force_offline,
             "demo": self.directory.demo,
         }
 
     def clear_cache(self):
-        self.cancel_prefetch()
         removed = 0
         for full, _, _, _ in list(self._iter_cache_files()):
             try:
@@ -1042,90 +1127,17 @@ class MapService:
                 continue
         return {"removed": removed, **self.cache_status()}
 
-    def start_prefetch(self, meta: dict):
-        if self.directory.demo:
-            raise AppError("Prefetch is disabled in the sample library.", 403)
-        snap = self._get_snapshot()
-        if not snap.total:
-            raise AppError("Download the Calvert County directory first.", 409)
-        layer = meta.get("layer", "road")
-        if layer not in ("road", "satellite", "hybrid", "both"):
-            raise AppError("Choose road, satellite, hybrid, or both.")
-        try:
-            min_z = int(meta.get("min_zoom", 10))
-            max_z = int(meta.get("max_zoom", 13))
-        except (TypeError, ValueError):
-            raise AppError("Invalid zoom range.") from None
-        if not (9 <= min_z <= max_z <= 14):
-            raise AppError("Choose a zoom range between 9 and 14.")
-        layer_list = {
-            "road": ("road",),
-            "satellite": ("satellite",),
-            "hybrid": ("satellite", "roads", "labels"),
-            "both": ("road", "satellite", "roads", "labels"),
-        }[layer]
-        coords = _tiles_for_bounds(snap.bounds, min_z, max_z)
-        jobs = [(name, z, x, y) for name in layer_list for z, x, y in coords]
-        if len(jobs) > 2500:
-            raise AppError("Selected zoom range is too large. Choose zoom 14 or lower.")
-        with self._prefetch_lock:
-            if self._prefetch_state["running"]:
-                raise AppError("A prefetch is already running.", 409)
-            self._prefetch_stop.clear()
-            self._prefetch_state.update(
-                running=True, layer=layer, min_zoom=min_z, max_zoom=max_z,
-                done=0, total=len(jobs), downloaded=0, cached=0, failed=0, error="",
-            )
-            self._prefetch_thread = threading.Thread(
-                target=self._run_prefetch, args=(jobs,), name="Map tile prefetch", daemon=True)
-            self._prefetch_thread.start()
-        return self.cache_status()
-
-    def _run_prefetch(self, jobs):
-        error = ""
-        try:
-            for layer, z, x, y in jobs:
-                if self._prefetch_stop.is_set():
-                    break
-                spec = TILE_LAYERS[layer]
-                cache_path = self.tile_dir / layer / str(z) / str(x) / f"{y}.{spec[2]}"
-                if cache_path.is_file():
-                    with self._prefetch_lock:
-                        self._prefetch_state["done"] += 1
-                        self._prefetch_state["cached"] += 1
-                    continue
-                try:
-                    self.tile(layer, z, x, y)
-                    with self._prefetch_lock:
-                        self._prefetch_state["downloaded"] += 1
-                except AppError:
-                    with self._prefetch_lock:
-                        self._prefetch_state["failed"] += 1
-                with self._prefetch_lock:
-                    self._prefetch_state["done"] += 1
-                self._prefetch_stop.wait(0.06)
-            self.prune_cache()
-        except Exception:
-            error = "Prefetch stopped unexpectedly. Check storage and connection."
-        finally:
-            with self._prefetch_lock:
-                self._prefetch_state.update(running=False, error=error)
-
-    def cancel_prefetch(self):
-        self._prefetch_stop.set()
-        thread = self._prefetch_thread
-        if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=2)
-        return self.cache_status()
+    def start_prefetch(self, meta):
+        raise AppError("Public basemaps support interactive viewing only.", 403)
 
     def close(self):
-        self._prefetch_stop.set()
-        thread = self._prefetch_thread
-        if thread and thread.is_alive():
-            thread.join(timeout=1.5)
+        self._county_cache.clear()
+        self._snapshot = None
 
-    def tile(self, layer: str, z: int, x: int, y: int):
+    def tile(self, layer: str, z: int, x: int, y: int, *, cache_only=False):
         """Return (bytes, content_type) for a cached Maryland Web Mercator tile."""
+        if layer == "road":
+            self._require_online(cache_only)
         spec = TILE_LAYERS.get(layer)
         if spec is None or not (7 <= z <= 19):
             raise AppError("Invalid map tile layer or zoom level.", 404)
@@ -1138,19 +1150,20 @@ class MapService:
             raise AppError("Map tiles are limited to the Maryland region.", 403)
         url_tmpl, mime, ext, magic = spec
         cache_path = self.tile_dir / layer / str(z) / str(x) / f"{y}.{ext}"
-        if cache_path.is_file():
+        if self._usable(cache_path, cache_only):
             data = cache_path.read_bytes()
             if data.startswith(magic):
                 self._touch(cache_path)
                 return data, mime
         url = url_tmpl.format(z=z, x=x, y=y)
+        self._require_online(cache_only)
         data = self.tile_fetcher(url, magic)
         if len(data) > MAX_TILE_BYTES or not data.startswith(magic):
             raise AppError("Unexpected map tile response.", 502)
         self._safe_write(cache_path, data)
         return data, mime
 
-    def parcel_tile(self, z: int, x: int, y: int):
+    def parcel_tile(self, z: int, x: int, y: int, *, cache_only=False):
         """Return compact parcel boundary polygons for a z=15 Web Mercator tile."""
         if z != PARCEL_TILE_ZOOM:
             raise AppError("Parcel boundary tiles use zoom 15.", 404)
@@ -1171,7 +1184,7 @@ class MapService:
             ]
             return items
         cache_path = self.tile_dir / "parcels" / str(z) / str(x) / f"{y}.json"
-        if cache_path.is_file():
+        if self._usable(cache_path, cache_only):
             try:
                 data = json.loads(cache_path.read_text(encoding="utf8"))
                 if isinstance(data, list):
@@ -1179,6 +1192,7 @@ class MapService:
                     return data
             except (ValueError, OSError):
                 pass
+        self._require_online(cache_only)
         items = self.parcel_fetcher({
             "geometry": f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f}",
             "geometryType": "esriGeometryEnvelope",
@@ -1190,21 +1204,16 @@ class MapService:
         self._safe_write(cache_path, json.dumps(items, separators=(",", ":")).encode("utf8"))
         return items
 
-    def parcel_shape(self, account: str, county: str = "calvert"):
-        """Return the exact boundary polygon for one Maryland county tax account."""
-        slug = county if county in maryland.COUNTIES else "calvert"
+    def parcel_shape(self, account: str, county: str = "calvert", *, cache_only=False):
+        """Return the GIS reference polygon for one Maryland county tax account."""
+        if county not in maryland.COUNTIES:
+            raise AppError("Unknown Maryland county.")
+        slug = county
         meta = maryland.COUNTIES[slug]
-        compact = re.sub(r"[\s.-]", "", account or "")
-        if not re.fullmatch(r"\d{6,18}", compact):
+        pan = maryland.normalize_county_account(slug, account)
+        if not pan:
             raise AppError("Invalid Maryland tax account.")
-        if slug == "calvert":
-            pan = _normalize_pan(account)
-            if not pan:
-                raise AppError("Invalid Calvert County tax account.")
-            acctid = "05" + pan.replace("-", "")
-        else:
-            pan = account.strip()
-            acctid = compact if compact.startswith(meta["code"]) else meta["code"] + compact
+        acctid = meta["code"] + pan.replace("-", "")
         if self.directory.demo:
             snap = self._get_snapshot()
             idx = snap.by_account.get(pan)
@@ -1212,19 +1221,28 @@ class MapService:
                 return None
             return _sample_lot_polygon(snap.records[idx])
         cache_path = self.tile_dir / "shapes" / f"{slug}-{re.sub(r'[^0-9A-Za-z-]', '', pan)}.json"
-        if cache_path.is_file():
+        if self._usable(cache_path, cache_only):
             try:
                 data = json.loads(cache_path.read_text(encoding="utf8"))
                 self._touch(cache_path)
                 return data
             except (ValueError, OSError):
                 pass
+        self._require_online(cache_only)
+        snapshot = self._get_county_snapshot(slug)
+        if snapshot.total:
+            rec = snapshot.get(pan)
+            original = rec.get("account_key", "") if rec else ""
+            if re.fullmatch(r"[0-9]{8,20}", original) and original.startswith(meta["code"]):
+                acctid = original
         items = self.parcel_fetcher({
             "where": f"JURSCODE='{meta['jurscode']}' AND ACCTID='{acctid}'",
             "resultRecordCount": "1",
         })
-        shape = items[0] if items else None
+        shape = next((item for item in items if item.get("county", slug) == slug and
+                      (item.get("account_key") == acctid if item.get("account_key") else item["id"] == pan)), None)
         if shape:
+            shape = dict(shape, id=pan, county=slug)
             self._safe_write(cache_path, json.dumps(shape, separators=(",", ":")).encode("utf8"))
         return shape
 
@@ -1250,8 +1268,7 @@ class MapService:
     def summary(self, params=None):
         params = params or {}
         slugs = self._parse_counties(params)
-        calvert_snap = self._get_snapshot()
-        snap_map = {slug: (calvert_snap if slug == "calvert" else self._get_county_snapshot(slug)) for slug in slugs}
+        snap_map = {slug: self._get_county_snapshot(slug) for slug in slugs}
         overlay, _ = _property_metrics(self.db, self._active_days(), self.directory.demo, snap_map)
         counts = Counter({s: 0 for s in STATUS_ORDER})
         cat_counts = Counter()
@@ -1282,9 +1299,10 @@ class MapService:
         )
         return {
             "available": total > 0,
+            "offline": self.offline, "forced": self.force_offline,
             "demo": self.directory.demo,
             "total": total,
-            "refreshed": calvert_snap.refreshed,
+            "refreshed": snap_map[slugs[0]].refreshed,
             "bounds": bounds,
             "active_days": self._active_days(),
             "counts": dict(counts),
@@ -1295,11 +1313,19 @@ class MapService:
             "overlays": [{"key": k, "label": label} for k, (_, label) in OVERLAY_LAYERS.items()],
         }
 
+    def _read_views(self, slugs, stack):
+        views = {}
+        for slug in slugs:
+            snap = self._get_county_snapshot(slug)
+            views[slug] = snap.read_view(stack) if isinstance(snap, _SqlSnapshot) and snap.total else snap
+        return views
+
     def viewport(self, params):
-        slugs = self._parse_counties(params)
-        calvert_snap = self._get_snapshot()
-        snaps = [(s, calvert_snap if s == "calvert" else self._get_county_snapshot(s)) for s in slugs]
-        snaps = [(s, sn) for s, sn in snaps if sn.total]
+        with ExitStack() as stack:
+            views = self._read_views(self._parse_counties(params), stack)
+            return self._viewport(params, [(s, sn) for s, sn in views.items() if sn.total])
+
+    def _viewport(self, params, snaps):
         if not snaps:
             return {"items": [], "public": [], "total_in_view": 0, "truncated": False, "matches": 0}
         b = snaps[0][1].bounds
@@ -1320,13 +1346,20 @@ class MapService:
         include_public = params.get("include_public", "1") != "0"
 
         snap_map = {s: sn for s, sn in snaps}
-        overlay, _ = _property_metrics(self.db, self._active_days(), self.directory.demo, snap_map)
+        bounds = (min_lon, max_lon, min_lat, max_lat)
+        allowed = {slug: sn.accounts(bounds, q_raw) if isinstance(sn, _SqlSnapshot)
+                   else set(sn.by_account) for slug, sn in snaps}
+        overlay, _ = _property_metrics(self.db, self._active_days(), self.directory.demo, snap_map, allowed)
+        records = {}
+        for slug, sn in snaps:
+            if isinstance(sn, _SqlSnapshot):
+                records[slug] = sn.records_for([pan for county, pan in overlay if county == slug])
 
         # Always include matching company parcels inside bounds (or globally when searching).
         company_items = []
         for (slug, pan), info in overlay.items():
             snap = snap_map[slug]
-            rec = snap.get(pan)
+            rec = records[slug].get(pan) if slug in records else snap.get(pan)
             if rec is None:
                 continue
             if not q_tokens and not (min_lat <= rec["lat"] <= max_lat and min_lon <= rec["lon"] <= max_lon):
@@ -1335,7 +1368,7 @@ class MapService:
                 continue
             if not _matches_category(info, category_filter):
                 continue
-            if q_tokens:
+            if q_tokens and not isinstance(snap, _SqlSnapshot):
                 haystack = " ".join(filter(None, (
                     rec["parcel_id"], rec["parcel_id"].replace("-", ""),
                     rec["address"], rec["city"], rec.get("subdivision_name", ""), rec["legal"],
@@ -1373,26 +1406,8 @@ class MapService:
             "matches": len(company_items) + len(public_items),
         }
 
-    def _find_neighbors(self, snap, overlay: dict, lat: float, lon: float,
-                        exclude_pan: str, radius_ft: float, work_only: bool,
-                        category: str, limit: int):
-        candidates = []
-        for dist, rec in snap.find_neighbors(lat, lon, exclude_pan, radius_ft):
-            info = overlay.get(rec["parcel_id"])
-            if work_only and (not info or info["status"] == "none" and not info["documents"]):
-                continue
-            if category and not _matches_category(info, category):
-                continue
-            item = _compact_point(rec, info)
-            item["distance_ft"] = round(dist)
-            item["distance_label"] = (f"{dist / 5280.0:.2f} mi" if dist >= 1320
-                                      else f"{round(dist):,} ft")
-            candidates.append(item)
-        candidates.sort(key=lambda item: (item["distance_ft"], item["parcel_id"]))
-        return candidates[:limit], len(candidates)
-
     def _parcel_payload(self, snap: _Snapshot, overlay: dict, props_info: dict, rec: dict,
-                        radius_ft: float, work_only: bool, category: str):
+                        radius_ft: float):
         pan = rec["parcel_id"]
         info = overlay.get(pan)
         company_props = []
@@ -1415,7 +1430,7 @@ class MapService:
                     LEFT JOIN sources src ON src.id=sf.source_id
                     LEFT JOIN pdf_jobs pj ON pj.document_id=d.id
                     WHERE d.property_id IN ({placeholders}) AND coalesce(src.state,'')<>'disabled'
-                    ORDER BY CASE WHEN d.doc_date<>'' THEN d.doc_date ELSE d.updated_at END DESC, d.id DESC
+                    ORDER BY d.doc_date DESC, d.id DESC
                     LIMIT 40
                 """, pids)
                 documents = [dict(r) for r in doc_rows]
@@ -1435,16 +1450,14 @@ class MapService:
                     LIMIT 15
                 """, pids)
                 pending_items = [dict(r) for r in m_rows]
-        neighbors, total_neighbors = self._find_neighbors(
-            snap, overlay, rec["lat"], rec["lon"], pan, radius_ft, work_only, category, 25)
         return {
             "parcel": {k: rec.get(k, "") for k in (
-                "parcel_id", "county_slug", "county", "address", "unit", "city", "state", "zip",
+                "parcel_id", "county_slug", "county", "account_key", "address", "unit", "city", "state", "zip",
                 "lot", "block", "section", "plat", "parsed_lot", "parsed_block", "parsed_section",
                 "parsed_plat", "subdivision_name", "subdivision_code", "acres", "legal", "lat", "lon",
             )},
             "status": info["status"] if info else "none",
-            "status_label": STATUS_LABELS[info["status"] if info else "none"],
+            "status_label": info["status_detail"] if info else STATUS_LABELS["none"],
             "summary": info or {
                 "documents": 0, "projects": 0, "pending": 0, "missing": 0,
                 "failed_pdf": 0, "review_reasons": [], "cad": 0, "categories": {},
@@ -1452,27 +1465,27 @@ class MapService:
             "properties": company_props,
             "documents": documents,
             "pending_matches": pending_items,
-            "neighbors": neighbors,
-            "neighbors_total": total_neighbors,
             "radius_ft": radius_ft,
             "demo": self.directory.demo,
             "refreshed": snap.refreshed,
         }
 
-    def parcel(self, params):
+    def parcel(self, params, limit=25):
         slugs = self._parse_counties(params)
         target_county = (params.get("county") or "").strip().lower()
         if target_county and target_county not in maryland.COUNTIES:
             raise AppError("Unknown Maryland county.")
         if target_county and target_county not in slugs:
             slugs.append(target_county)
-        calvert_snap = self._get_snapshot()
-        snaps = {s: (calvert_snap if s == "calvert" else self._get_county_snapshot(s)) for s in slugs}
+        with ExitStack() as stack:
+            snaps = self._read_views(slugs, stack)
+            return self._parcel(params, limit, target_county, snaps)
+
+    def _parcel(self, params, limit, target_county, snaps):
         available = [(s, sn) for s, sn in snaps.items() if sn.total]
         if not available:
             raise AppError("Download a Maryland county directory to open parcel details.", 404)
         snap_map = {s: sn for s, sn in available}
-        overlay, props_info = _property_metrics(self.db, self._active_days(), self.directory.demo, snap_map)
         radius_ft = _float_param(params, "radius_ft", 50.0, 26_400.0, 1000.0)
         work_only = params.get("work_only") == "1"
         category = clean(params.get("category", ""), 80)
@@ -1481,21 +1494,23 @@ class MapService:
         account = params.get("account", "").strip()
         if account:
             search_slugs = [target_county] if target_county else [s for s, _ in available]
-            for s in search_slugs:
-                snap = snaps.get(s)
-                if not snap or not snap.total:
-                    continue
-                pan = maryland.normalize_county_account(s, account)
-                rec = snap.get(pan) if pan else None
-                if rec is not None:
-                    use_overlay = {p: info for (sl, p), info in overlay.items() if sl == s}
-                    return self._parcel_payload(snap, use_overlay, props_info,
-                                                rec, radius_ft, work_only, category)
-            raise AppError("Parcel not found in the local map snapshot.", 404)
+            hits = []
+            for slug in search_slugs:
+                snap = snaps.get(slug)
+                pan = maryland.normalize_county_account(slug, account)
+                rec = snap.get(pan) if snap and snap.total and pan else None
+                if rec:
+                    hits.append((slug, rec))
+            if not hits:
+                raise AppError("Parcel not found in the local map snapshot.", 404)
+            if len(hits) > 1:
+                raise AppError("This account exists in multiple counties. Choose a county.", 409)
+            slug, rec = hits[0]
+            return self._detail(snap_map, slug, rec, radius_ft, work_only, category, limit)
         lat = _float_param(params, "lat", 37.0, 41.0)
         lon = _float_param(params, "lon", -80.0, -74.0)
         max_dist = _float_param(params, "max_ft", 50.0, 10_000.0, 1500.0)
-        best_rec = best_snap = None
+        best_rec = None
         best_slug = "calvert"
         best_dist = max_dist
         for s, snap in available:
@@ -1503,39 +1518,53 @@ class MapService:
             if rec is not None and dist <= best_dist:
                 best_dist = dist
                 best_rec = rec
-                best_snap = snap
                 best_slug = s
         if best_rec is None:
             raise AppError("No parcel near that location. Zoom in and click a parcel dot.", 404)
-        use_overlay = {p: info for (sl, p), info in overlay.items() if sl == best_slug}
-        payload = self._parcel_payload(best_snap, use_overlay, props_info,
-                                       best_rec, radius_ft, work_only, category)
+        payload = self._detail(snap_map, best_slug, best_rec, radius_ft, work_only, category, limit)
         payload["click_distance_ft"] = round(best_dist)
         return payload
 
+    def _detail(self, snaps, slug, rec, radius_ft, work_only, category, limit):
+        nearby = []
+        allowed = {s: set() for s in snaps}
+        allowed[slug].add(rec["parcel_id"])
+        for s, snap in snaps.items():
+            for dist, other in snap.find_neighbors(rec["lat"], rec["lon"],
+                                                   rec["parcel_id"] if s == slug else "", radius_ft):
+                allowed[s].add(other["parcel_id"])
+                nearby.append((s, dist, other))
+        overlay, props = _property_metrics(self.db, self._active_days(), self.directory.demo, snaps, allowed)
+        result = self._parcel_payload(snaps[slug], {pan: v for (s, pan), v in overlay.items() if s == slug},
+                                      props, rec, radius_ft)
+        items = []
+        for s, dist, other in nearby:
+            info = overlay.get((s, other["parcel_id"]))
+            if work_only and (not info or info["status"] == "none" and not info["documents"]):
+                continue
+            if category and not _matches_category(info, category):
+                continue
+            item = _compact_point(other, info)
+            item.update(distance_ft=round(dist), distance_label=(f"{dist/5280:.2f} mi" if dist >= 1320
+                                                                else f"{round(dist):,} ft"))
+            items.append(item)
+        items.sort(key=lambda x: (x["distance_ft"], x["county_slug"], x["parcel_id"]))
+        result.update(neighbors=items[:limit], neighbors_total=len(items))
+        return result
+
     def neighbors(self, params):
-        snap = self._get_snapshot()
-        if not snap.total:
-            return {"items": [], "total": 0, "radius_ft": 1000}
-        overlay, _ = _property_metrics(self.db, self._active_days(), self.directory.demo, snap)
         radius_ft = _float_param(params, "radius_ft", 50.0, 26_400.0, 1000.0)
         work_only = params.get("work_only") == "1"
         category = clean(params.get("category", ""), 80)
         if category and category not in (*CATEGORIES, "CAD"):
             raise AppError("Invalid document category filter.")
         limit = min(positive(params.get("limit", 25), "limit"), MAX_NEIGHBORS)
-        account = params.get("account", "").strip()
-        exclude_pan = ""
-        if account:
-            pan = _normalize_pan(account)
-            rec = snap.get(pan)
-            if rec is None:
-                raise AppError("Parcel not found in the local map snapshot.", 404)
-            lat, lon = rec["lat"], rec["lon"]
-            exclude_pan = pan
+        if params.get("account"):
+            result = self.parcel(params, limit=limit)
         else:
-            lat = _float_param(params, "lat", 37.0, 41.0)
-            lon = _float_param(params, "lon", -80.0, -74.0)
-        items, total = self._find_neighbors(snap, overlay, lat, lon, exclude_pan,
-                                            radius_ft, work_only, category, limit)
-        return {"items": items, "total": total, "radius_ft": radius_ft}
+            slugs = self._parse_counties(params)
+            snaps = {s: self._get_county_snapshot(s) for s in slugs}
+            rec = dict(parcel_id="", lat=_float_param(params, "lat", 37, 41),
+                       lon=_float_param(params, "lon", -80, -74))
+            result = self._detail(snaps, slugs[0], rec, radius_ft, work_only, category, limit)
+        return dict(items=result["neighbors"], total=result["neighbors_total"], radius_ft=radius_ft)

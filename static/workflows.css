@@ -27,3 +27,9 @@
 @media(max-width:900px) {
   .wfGrid {grid-template-columns:1fr}
 }
+
+#controls.propertyTools .views, #controls.propertyTools .tools > :not(#saveSearch):not(#exportCsv),
+#controls.propertyTools .extra {display:none}
+#controls .tools,.wfRow,.wfActions {flex-wrap:wrap}
+.wfRow strong,.wfRow small {display:block;overflow-wrap:anywhere}
+.wfRow select {display:block;margin:6px 0;padding:5px;border:1px solid var(--line);border-radius:6px}
