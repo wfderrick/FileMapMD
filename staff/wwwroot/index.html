@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Sitefile · Staff search</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="staff.css">
+  <script defer src="staff.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap topbar">
+      <a class="brand" href="./"><img src="logo.svg" width="35" height="35" alt="">Sitefile</a>
+      <span class="access">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-5"/>
+        </svg>
+        <span id="role">Staff search</span>
+      </span>
+    </div>
+  </header>
+  <main class="wrap">
+    <details id="operations" hidden>
+      <summary>Server health and activity</summary>
+      <div class="toolbar"><p id="check" role="status"></p><button class="secondary" id="refresh">Refresh</button></div>
+      <dl id="health"></dl>
+      <h2>Recent activity</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Time</th><th>Account</th><th>Role</th><th>Action</th><th>Outcome</th><th>Files shown</th></tr></thead>
+        <tbody id="activity"></tbody>
+      </table></div>
+    </details>
+    <section class="hero">
+      <div class="map"></div>
+      <div class="intro">
+        <h1>Find a project file</h1>
+        <form role="search" class="search" id="find" method="post">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
+          </svg>
+          <input type="search" id="query" autocomplete="off" maxlength="300" required
+                 aria-label="Search by address, parcel ID, project number, or filename"
+                 placeholder="Address, parcel ID, project number, or filename">
+          <button class="primary" type="submit">Search</button>
+        </form>
+      </div>
+    </section>
+    <noscript>Enable JavaScript to search the project folders.</noscript>
+    <section id="guide" aria-labelledby="guide-title">
+      <h2 id="guide-title">Search shared folders</h2>
+      <p>Combine a street name, parcel ID, or project number with a file type. Try a search below, then add details to narrow it down.</p>
+      <div id="examples">
+        <button class="secondary">Site plan</button>
+        <button class="secondary">House location</button>
+        <button class="secondary">Boundary survey</button>
+        <button class="secondary">DWG</button>
+      </div>
+    </section>
+    <p id="message" role="status"></p>
+    <section id="results" hidden aria-labelledby="heading">
+      <div class="toolbar">
+        <h2 id="heading" tabindex="-1"></h2>
+        <button class="text" id="reset">Clear search</button>
+      </div>
+      <div id="files"></div>
+      <div class="paging">
+        <button class="secondary" id="prev">Previous batch</button>
+        <span id="batch"></span>
+        <button class="secondary" id="next">Next batch</button>
+      </div>
+      <p>Sitefile checks up to 60 matches per batch. Only files your Windows account can read appear here. A batch can be empty even when a later batch has files.</p>
+    </section>
+    <aside>
+      <b>Opening a drawing in Civil 3D</b>
+      <p>Choose <strong>Copy path</strong>, then paste the path into the File name box in Civil 3D’s Open dialog. For other files, paste the path into File Explorer.</p>
+    </aside>
+  </main>
+  <template id="hit">
+    <article>
+      <div class="summary">
+        <span class="extension"></span>
+        <div>
+          <h3></h3>
+          <small></small>
+        </div>
+      </div>
+      <button class="secondary copy">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4q0-1-1-1H4q-1 0-1 1v11q0 1 1 1h1"/>
+        </svg>
+        <span>Copy path</span>
+      </button>
+      <code tabindex="0"></code>
+    </article>
+  </template>
+  <div class="toast" id="notice" role="status" hidden></div>
+</body>
+</html>

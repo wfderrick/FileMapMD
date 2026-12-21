@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AspNetCoreHostingModel>InProcess</AspNetCoreHostingModel>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <Content Include="../static/logo.svg" Link="wwwroot/logo.svg" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../static/map.svg" Link="wwwroot/map.svg" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../static/style.css" Link="wwwroot/style.css" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

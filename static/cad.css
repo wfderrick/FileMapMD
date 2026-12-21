@@ -1,0 +1,27 @@
+#drawingTabs {margin:-6px 0 22px}
+.cadHub {padding:18px 22px;margin-bottom:20px;border-radius:13px;border:1px solid var(--line);background:white}
+.cadHub h3 {font-size:17px}
+.cadRow,.cadActions {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cadRow {justify-content:space-between}
+.cadHub p,.cadDetail p {font-size:14px;color:#50676b;margin:5px 0;line-height:1.55}
+.cadHub details {margin-top:10px;font-size:14px;overflow-wrap:anywhere}
+.cadHub summary,.cadDetail summary {cursor:pointer;font-weight:600;color:var(--green);padding-block:4px}
+.cadDetail {margin-top:18px;border-block:1px solid var(--rule);padding:15px 0;overflow-wrap:anywhere}
+.cadDetail h3 {margin:0}
+.cadActions {margin:12px 0}
+.cadActions .primary,.cadActions .secondary {font-size:14px;padding-inline:11px}
+.cadActions .text {color:#a24536}
+.cadDetail .cadError {color:#a24536}
+.cadPreview {margin:13px 0}
+.cadPreview canvas {display:block;width:100%;height:auto;border-radius:10px;background:#102e37;margin-bottom:9px}
+.cadDetail details {padding:9px 0;border-top:1px solid var(--rule)}
+.cadDetail details:first-of-type {margin-top:14px}
+.cadDetail details dl {margin:10px 0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.cadDetail details .text {display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:6px 0}
+.cadDetail pre {max-height:220px;white-space:pre-wrap;font:13px/1.6 Consolas,monospace;overflow:auto;color:var(--text)}
+.cadRef {padding:9px 0}
+@media(max-width:560px){
+  .cadHub {padding:16px}
+  .cadDetail details dl {grid-template-columns:minmax(0,1fr)}
+  .cadDetail .cadRow {gap:6px}
+}

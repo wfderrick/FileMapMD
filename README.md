@@ -1,0 +1,137 @@
+# Sitefile
+
+Sitefile catalogs engineering files across project folders and Windows network shares. Existing Civil 3D drawings and their external references stay together. Run the local operator console with SQLite and Python, or use PostgreSQL with a background worker and a separate Windows staff search site.
+
+**Start with a small test project.** The local console has full catalog access. Keep it on a trusted administration machine. See [Recognition and property organization](ORGANIZATION.md), [Read-only pilot](PILOT.md), [Network pilot](NETWORK.md), [PostgreSQL migration](POSTGRES.md), [Windows staff search](staff/README.md), and [Calvert property lookup](CALVERT.md).
+
+**Upgrading a library?** Back up first and stop older workers. Starting this version upgrades the schema. For legacy records run `python -B worker.py enrich` with the library's settings, then rescan registered sources to refresh suggestions. See [the upgrade guide](ORGANIZATION.md#upgrade-an-existing-library).
+
+## Phase 9 · Interactive property map
+
+Open **Properties → Property map** to explore all coordinate-bearing Calvert County parcels. Switch between **Plain** (100% offline parcels), **Road** (OpenStreetMap), and **Satellite** (Esri World Imagery with an optional **Labels** overlay for roads and place names). Public imagery tiles are fetched through a local same-origin proxy restricted to the Maryland region and cached in `map-tiles/` inside the active data directory, so no company data is sent externally. Parcels are color-coded by status: **Green** (previous company work), **Blue** (active project with recent documents), **Yellow** (potential document matches), **Red** (records requiring review such as missing files, failed PDFs, conflicting matches, or duplicate tax accounts), and **Gray** (no known company records). Click any parcel to inspect its county details, company documents, pending matches, and neighboring properties within a selectable radius. Open [the sample map](http://127.0.0.1:8765/demo/#map) to explore fictional parcels immediately.
+
+## Phase 8 · Windows server pilot
+
+Open **Sources → Server** for the connected catalog's deployment checks and IT guide. The [deployment runbook](DEPLOYMENT.md) covers roles, auditing, PostgreSQL backup and restore, incremental monitoring and startup tasks. Employees use the separate IIS portal. Keep the local console private.
+
+## Open the library
+
+Double-click **Start Sitefile.cmd** in this folder. Keep its console open while using the library. To stop the server cleanly, press Ctrl+C there.
+
+Alternatively, run the following from the repository with Python 3.11 or later and SQLite FTS5.
+
+```powershell
+python app.py --open
+```
+
+The default address is [http://127.0.0.1:8765/](http://127.0.0.1:8765/). If the port is occupied, use `python app.py --open --port 8770`. The desktop folder picker uses Python's Tk support. The command-line scanner works without Tk.
+
+### Try the sample
+
+Open [the sample library](http://127.0.0.1:8765/demo/) or select **Explore sample library** on the empty home screen. It includes eight fictional properties, 24 stored files and five additional linked drawings in separate sample folders. Open **Sources → Health** to compare duplicates and revisions. Then open **Sources → Match review**. Check a proposed address against the drawing path and select **Assign**. Return to **Sources** and select **Files** on that source to see the assignment. Rescan the source to verify that the assignment stays in place. Choose **Exit** to return to the local library.
+
+The sample runs in a separate temporary directory. Use fictional data only. Sample changes last until the server stops. The sample drawings are illustrative only and must never be used for construction.
+
+## Search Calvert County
+
+Under **Properties → Calvert County directory**, search public accounts by address, tax account, lot, plat or legal description. Try **Avondale lot 5 section 8** or an eight-digit account. Search uses a local copy of Maryland Open Data. If it is empty, choose **Download directory**. Use **Refresh directory** to check for updates.
+
+Open a row to review its acreage, coordinates and company history. Existing Calvert accounts link to the company property. Choose **Add to properties** for a new project, then rescan registered sources for suggested matches. The [sample directory](http://127.0.0.1:8765/demo/#calvert) uses fictional accounts. See [Calvert records and refresh instructions](CALVERT.md).
+
+## Work with Civil 3D drawings
+
+Open **Documents → Civil 3D drawings** to find DWGs and DXFs. Select **Inspect drawing** to save a preview and searchable drawing properties, layer names, attributes, text and references. Open the [sample drawing library](http://127.0.0.1:8765/demo/#cad) and choose **Try sample DWG**. See [Civil 3D setup and limitations](CAD.md) for the optional Windows reader, opening linked originals and the Civil 3D 2025 search palette.
+
+## Search inside PDFs
+
+Run **Setup PDF tools.cmd** on the worker computer and restart Sitefile. In [Sources → PDF text in the sample library](http://127.0.0.1:8765/demo/#pdf), select **Try sample PDF**. After indexing, search for **Seawall** on page 1 and **Kingfisher** on the scanned second page. Open a result to compare the extracted text with the original.
+
+PDF processing is opt-in. Index one document from its details, queue a small batch or watch new and changed PDFs from one source. The worker reads files locally and stores extracted text in the catalog. See [PDF setup, scheduling and limits](PDF.md).
+
+## Try a read-only pilot
+
+Open **Sources → Pilot**. Run the 1,000-file simulation or choose an approved project folder in the local library. Compare initial and repeat scans, check repeated names and long paths, then save a report. The test uses a disposable SQLite catalog. To run independently of the operator console and scheduled worker, use `python -B pilot.py --sample`. See [PILOT.md](PILOT.md) for limits and the server workflow.
+
+## Index shared project folders
+
+1. Open **Sources → Add source** and select a project folder. Give the source a name. For a server pilot, use a UNC share path the worker can read.
+2. Set a rescan interval and any exclusions or extensions. Zero minutes means you start each scan manually. Choose **Start indexing**. The worker scans while the console runs. See [NETWORK.md](NETWORK.md) for unattended operation.
+3. Create a property from an address, parcel ID, or the optional **Look up a Calvert County account** button. Run another scan if you added a property after a scan began.
+4. Open **Match review**. Only an operator can accept a suggestion. **Files** filters the document list to one source. Use **Copy path for Civil 3D** in the drawing details to open the original from its project tree.
+
+## Start a project
+
+1. Under **Properties**, choose **Add property**. Use an address, parcel ID, or a subdivision and lot. Add city, state, county, owner or client, and other details as available.
+2. Open that property and select **Add files**. Choose one of the two storage methods below. You can also create a property during intake or leave files unassigned.
+3. For new work, record the project number, document type, issue date, and revision. Search will pick up those details immediately. For scans, Sitefile suggests a type from each filename. Open a result and select **Edit** to correct or supplement it.
+
+| Storage method | When to use it | What Sitefile keeps |
+| --- | --- | --- |
+| **Link a folder** | Existing folders, large archives, CAD projects with external references | A searchable path for each eligible file, its size and modification time, plus catalog details. Each original stays where it is. |
+| **Add files** | Issued drawings, standalone files, reports, or packaged deliverables | A private copy of each uploaded file and any revisions you add. The original filename is restored on download. |
+
+### Link a folder once
+
+From **Add files → Link a folder**, choose a project folder in the Windows picker. Check the path, file count, and sample paths before selecting **Link files**. Start with a small, representative project. An optional property assignment applies to every new file in the scan, so leave it blank when scanning multiple properties together. Creating a property saves that record immediately.
+
+The scan includes subfolders and common CAD, survey, GIS, office, image, and archive formats. It skips symlinks, junctions, the active library data directory, dot-prefixed names, temporary files, and common lock files. The current extension list is in `catalog_folder.py`. Review any errors in the console.
+
+- Repeating a scan refreshes size and modification time. It preserves edited details and assignment. Paths are indexed in batches of 100 so an interrupted import can be rerun.
+- One-time links have no schedule. Register the folder in **Sources** to enable recurring scans. A missing file keeps its record. A move or rename creates a new path on the next scan. Restore the old path to use an old link.
+- A linked drawing is always a reference to the live file. A change in size or modification time blocks downloading until a rescan. These checks do not establish that the bytes are identical.
+- Keep the source accessible. For CAD with Xrefs, use the original project tree in your CAD application. The details panel shows the source path. Downloading one drawing does not collect its references. To preserve a self-contained set, upload a ZIP with the full folder structure and dependencies.
+
+**Link Folder.cmd** is an alternative Windows shortcut. For repeatable jobs, preview a folder first with the following command, replacing the example path.
+
+```powershell
+python catalog_folder.py "D:\Projects\Example"
+```
+
+To save links, add `--apply`. To assign new links to one existing property, use its **Library ID** from the property page. For example, if the ID is 12, run
+
+```powershell
+python catalog_folder.py "D:\Projects\Example" --property-id 12 --apply
+```
+
+Use `--verbose` for individual paths or `--all-files` for unusual extensions. Refresh the browser after a command-line import. Run the scanner only on folders you intend to catalog.
+
+### Store copies and revisions
+
+Drag files into **Add files** or pick them from disk. Multiple files share the form details and use their filenames as titles. The maximum per upload is 4 GiB. Empty files are rejected. File data streams to disk in chunks. The application checks SHA-256 as each file arrives and rejects identical uploads already stored for the same property, including earlier versions. Unassigned files share one duplicate check.
+
+Open a stored copy and choose **Add revision** to retain earlier files. The latest version is the default download. Each earlier revision has its own download link. Metadata edits apply to the document. The revision label in the edit form belongs to the latest file.
+
+## Find and retrieve documents
+
+- Search by subdivision, lot, section and block. Property pages show project counts and document history, including earlier uploads. Use **Sources → Health** to find missing, unassigned, and unclassified files. Each drive can have its own [recognition rules](ORGANIZATION.md#set-up-each-drive).
+- Press **/** to focus search. Combine word prefixes from the address, parcel, owner, project number, title, category, tags, notes, filenames, revision labels, linked path or indexed PDF text. Parcel IDs and project numbers are also indexed without punctuation. For example, **260182 grading** matches the sample project **26-0182**.
+- Narrow results by document type, file format, storage method, exact project number, document date range, or unassigned status. Use the star to keep frequently used files together.
+- Open a title to see details. Select **Preview** for PDF, JPEG, PNG, or WebP when supported by the browser. Download other formats and use their native programs. CAD bytes are preserved. For CAD previews, use **Inspect drawing**. Use the original application for editing.
+
+## Storage, backup, and local access
+
+The default `data/` folder is inside this repository and excluded from Git. The SQLite database contains property information, metadata, original paths, saved drawing reports and any indexed PDF text. The `files/` subfolder holds extensionless stored versions. Keep both together. Git operations that remove ignored folders can destroy this data. Do not commit, publish, or sync private library files with source code.
+
+For a permanent library, choose a protected local directory outside the repository before loading real files. Set `SITEFILE_DATA_DIR` for both application and scanner, or pass the same `--data-dir` to each. Pointing to a different directory opens a separate library. To move an existing one, stop the server and copy the entire folder first. Keep the SQLite database on local disk. A linked project folder can be on an accessible drive.
+
+1. Stop the server and any scans. Copy the entire active data directory, including all database sidecar files, to approved backup storage. Back up linked project folders separately.
+2. To test a restore, copy the backup into a separate local folder. Run `python app.py --open --port 8770 --data-dir "D:\RestoreTest"`, adjusting the path.
+3. Check a property, a stored revision, and a linked path before relying on that backup.
+
+The Python operator console listens only on this machine. It has no user accounts, role-based permissions, file encryption, malware scanning, or audit trail. Anyone with local access to this service may read and change the catalog and download files. Use a trusted workstation and trusted files. Do not expose the server to a network or run it as a company-wide service. Use the separate staff portal for team access.
+
+## Development
+
+Run `python -B -m unittest discover -v` from the repository root. Tests create disposable folders and HTTP servers. Folder-picker tests simulate the Windows selection.
+
+- `cad_tools.py` connects drawing inspection, reference status and workstation launching to the library. The optional .NET components live in `cad/Reader` and `cad/Palette`.
+- `parcel_map.py` builds the cached offline spatial index, status classifications, and Haversine neighboring-property search for the interactive map (`static/map.js`, `static/map.css`).
+- `maryland.py` maintains a separate searchable county snapshot and relates it to company records by tax account.
+- `pdf_index.py` manages the content queue. `pdf_task.py` runs `pdf_extract.py` and `ocr_engine.py` in a separate process. Run `.pdf-venv\Scripts\python.exe -B -m unittest discover -v` to include the optional PDF tests.
+- `library.py` owns the schema, search index, metadata, file storage, and revision history.
+- `indexer.py` and `worker.py` handle repeat scans. `matching.py` manages proposed links. `sitefile_postgres.py` is the active optional database adapter.
+- `recognition.py` interprets paths, `organization.py` tracks recognized values, corrections and version history, and `health.py` reports coverage, potential duplicates and revisions.
+- `pilot.py`, `pilot_engine.py` and `pilot_sample.py` run bounded tests and generate disposable fixtures.
+- `app.py` serves the local browser UI and JSON endpoints. `static/` contains plain HTML, CSS, JavaScript, and original SVG artwork.
+- `catalog_folder.py` handles scanning and CLI imports. `folder_import.py` handles native selection and confirmation from the browser.
+- `demo.py` builds fictional PDFs, DXF linework, and CSV files in the separate sample library.

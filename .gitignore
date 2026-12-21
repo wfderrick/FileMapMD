@@ -1,0 +1,23 @@
+# The database, managed files, working copies and temporary snapshots are private.
+/data/
+/backups/
+*.sqlite*
+*.db
+*.db-*
+.env
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+Thumbs.db
+.DS_Store
+# Optional Windows staff portal
+**/bin/
+**/obj/
+**/publish/
+**/appsettings.*.json
+**/appsettings.json
+*.user
+.vs/
+*.log
+/.pdf-venv/

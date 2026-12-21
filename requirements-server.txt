@@ -1,0 +1,3 @@
+-r requirements-postgres.txt
+-r requirements-pdf.txt
+watchdog>=7.1.1,<8

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 725 220" fill="none">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M20 0v40M0 20h40" stroke="#6fa899" stroke-opacity=".15" stroke-width=".6"/>
+      <path d="M40 0H0v40" stroke="#6fa899" stroke-opacity=".28" stroke-width=".8"/>
+    </pattern>
+    <pattern id="stripe" width="5" height="5" patternTransform="rotate(30)" patternUnits="userSpaceOnUse">
+      <path d="M0 0v5" stroke="#1b9678" stroke-opacity=".4" stroke-width="2"/>
+    </pattern>
+    <g id="house" fill="#b5dbce" stroke="#64a997" stroke-width="1.1">
+      <path d="M-25-11h15v-6h22v5h9v18h-6v10H-4v-3h-21z"/>
+      <path d="M-25-11l10 11h25l11-12M-25 13-15 0m25 0 11 6m-25 7 8-8 11 11M-10-11l10 9 12-10" stroke-width=".7"/>
+      <path d="M-19 14v26m10-26v26" fill="none" stroke-width=".9"/>
+    </g>
+    <g id="tree" stroke="#76b6a0" stroke-width=".9" fill="#c5e4d6">
+      <path d="M0-7Q4-10 5-5 10-4 7 0 10 4 6 5 5 10 1 7-4 10-5 6-10 4-7-1-9-5-5-5-4-10 0-7z"/>
+      <path d="m-3-3 6 6m-6 0 6-6"/>
+    </g>
+    <g id="trees"><use href="#tree"/><use href="#tree" transform="translate(11 -8) scale(.8)"/><use href="#tree" transform="translate(16 8) scale(.6)"/></g>
+    <g id="node"><circle r="3" fill="white" stroke="#16816a" stroke-width="1.7"/></g>
+    <path id="contour" d="M-100 120 C0 -65 62 62 170 -37 S365 90 451 -11 639 90 790 -50"/>
+    <g id="contours">
+      <use href="#contour"/><use href="#contour" y="11"/><use href="#contour" y="22"/>
+      <use href="#contour" y="33"/><use href="#contour" y="44" stroke-width="1.15"/>
+    </g>
+    <filter id="shadow" x="-50%" y="-45%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3.5" flood-color="#005340" flood-opacity=".25"/>
+    </filter>
+  </defs>
+  <path fill="url(#grid)" d="M0 0h725v220H0z"/>
+  <g stroke="#73b5a4" stroke-width=".7" opacity=".46" transform="rotate(13 370 100)">
+    <use href="#contours" y="-65"/><use href="#contours" y="-10"/><use href="#contours" y="45"/>
+    <use href="#contours" y="100"/><use href="#contours" y="155"/><use href="#contours" y="210"/>
+    <use href="#contours" y="265"/>
+  </g>
+  <g transform="rotate(-21 467 120)" stroke="#77b2a1">
+    <path d="M80 150H495Q518 150 518 127V-200h34V127Q552 150 575 150H810v35H575Q552 185 552 208v150h-34V208Q518 185 495 185H80z" fill="#f8fdf9" fill-opacity=".78" stroke-width="1.1"/>
+    <path d="M80 155H495Q523 155 523 127V-200m24 0V127Q547 155 575 155H810M80 180H495Q523 180 523 208v150m24 0V208Q547 180 575 180H810" stroke-width=".8"/>
+    <path d="M80 167H510m52 0h248M535 151V-200m0 384V358" stroke-dasharray="8 5" opacity=".7"/>
+    <path d="M80 45h438M80-46h438M200-120v270m96-270v270m98-105v105M418-130V45m134 22h277m-277-88h272M654 67v83M750 67v83M80 280H518m-320-95v150m112-150v150m94-150v150m148-68h280m-179-82v200m97-200v200" stroke-width="1.1"/>
+    <path d="M80 136h300V60H80m-5-32h422V-120M552 52h250m-150 84h180M80 201h404Q500 201 500 218v99m68 0v-99Q568 201 584 201H810" stroke-dasharray="5 4" opacity=".85"/>
+    <g opacity=".73">
+      <use href="#house" transform="translate(250 108)"/><use href="#house" transform="translate(342 109)"/>
+      <use href="#trees" x="259" y="72"/><use href="#tree" x="311" y="117"/>
+      <use href="#house" transform="translate(477 -5) rotate(-90)"/>
+      <use href="#house" transform="translate(592 25) rotate(90)"/>
+      <use href="#house" transform="translate(604 110)"/><use href="#house" transform="translate(703 110)"/>
+      <use href="#house" transform="translate(596 227) rotate(180)"/>
+      <use href="#house" transform="translate(455 228) rotate(180)"/>
+      <use href="#house" transform="translate(362 228) rotate(180)"/>
+      <use href="#trees" x="571" y="93"/><use href="#trees" x="634" y="129"/>
+      <use href="#trees" x="494" y="242"/><use href="#tree" x="375" y="77"/>
+      <use href="#tree" x="666" y="124"/><use href="#trees" x="571" y="255"/>
+      <use href="#tree" x="621" y="206"/><use href="#tree" x="502" y="25"/>
+      <use href="#trees" x="420" y="213"/><use href="#tree" x="634" y="40"/>
+    </g>
+    <path id="parcel" d="M394 45H518V127Q518 150 495 150H394Z" fill="#8cd7be" fill-opacity=".78" stroke="#16816a" stroke-width="2.2"/>
+    <use href="#parcel" fill="url(#stripe)" style="fill:url(#stripe)"/>
+    <path d="M408 59h96v65q0 12-12 12h-84z" stroke="#16816a" stroke-dasharray="4 3"/>
+    <g stroke="none" font-size="10" font-family="Segoe UI, sans-serif" fill="#387b68" letter-spacing="1">
+      <text x="330" y="81">18</text><text x="609" y="89">24</text>
+      <text x="694" y="88">25</text><text x="478" y="257">34</text><text x="433" y="28">21</text>
+      <text x="415" y="129" font-weight="bold" fill="#14634f">19</text>
+    </g>
+    <use href="#node" x="394" y="45"/><use href="#node" x="518" y="45"/>
+    <use href="#node" x="394" y="150"/><use href="#node" x="495" y="150"/><use href="#node" x="518" y="127"/>
+  </g>
+  <g transform="translate(447 102)">
+    <ellipse rx="17" ry="6.5" fill="#14634f" opacity=".3"/>
+    <ellipse rx="9" ry="3" fill="#e4fff4"/>
+    <path d="M0 0C-6-8-24-26-24-40A24 24 0 0 1 24-40C24-26 6-8 0 0Z" fill="#08785f" stroke="#fbfffc" stroke-width="3" stroke-linejoin="round" filter="url(#shadow)"/>
+    <circle cy="-40" r="8.4" fill="#f5fff9"/>
+  </g>
+  <g transform="translate(666 52)" stroke="#407d70">
+    <circle r="17" stroke-width=".8" fill="#e6f6ef" fill-opacity=".8"/>
+    <path d="M-22 0h44M0-22v44" stroke-width=".8"/>
+    <path d="M0-19 6 13 0 7-6 13z" fill="#ecfff6"/><path d="M0-19V7l-6 6z" fill="#407d70"/>
+    <text y="-26" font-family="Segoe UI, sans-serif" font-size="10" text-anchor="middle" stroke="none" font-weight="600" fill="#407d70">N</text>
+  </g>
+</svg>

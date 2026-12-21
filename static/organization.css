@@ -1,0 +1,98 @@
+/* Filing rules, review, and property history */
+.recognition,.detected {border:1px solid var(--line);border-radius:10px;padding:13px 15px;background:#f9fbfa}
+.recognition summary,.detected summary,.propertyHub summary {cursor:pointer;font-weight:600;color:var(--green)}
+.recognition p,.recognition label,.recognition input {overflow-wrap:anywhere}
+.recognition p,.recognition label,.ruleCheck button {margin-top:12px}
+.recognition small {line-height:1.5;color:#546c70}
+.ruleCheck {margin-top:16px;border-top:1px solid var(--line)}
+.ruleCheck [data-rule-result] {font-size:13px;color:var(--dark)}
+.detected {margin-top:15px}
+.detected dl {margin-top:14px}
+.bulkTools,.bulkTools label,.reviewFile,.healthNav,.groupFile,.groupHeader,.coverageChecks span {display:flex;align-items:center;gap:12px}
+.bulkTools {flex-wrap:wrap;margin:16px 0;font-size:14px}
+.bulkTools label,.reviewFile {gap:9px}
+.bulkTools label {cursor:pointer;font-weight:550}
+.bulkTools span {margin-right:auto;color:var(--quiet)}
+.bulkTools input,.reviewFile input {flex:none;width:17px;height:17px;accent-color:var(--green);cursor:pointer;margin:0}
+.bulkTools button:disabled {cursor:default}
+.reviewRow:has(input:checked) {background:#effaf5}
+.reviewFile>div {min-width:0}
+.batchList {list-style:none;margin:0;padding:0;max-height:40vh;overflow:auto;overflow-wrap:anywhere}
+.batchList li {padding:10px 0;border-bottom:1px solid var(--rule)}
+.propertyHub {padding:20px 24px 16px}
+.propertyOverview {display:grid;grid-template-columns:1.5fr minmax(300px,1fr);gap:22px;margin:14px 0 22px;align-items:center}
+.propertyOverview h2,.propertyOverview dd {overflow-wrap:anywhere}
+.propertyOverview dl {gap:10px 28px}
+#propertyStats {display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:17px 22px;background:#f3f8f6;border-radius:10px}
+#propertyStats:empty {display:none}
+#propertyStats strong,.coverageRates strong,.coverageChecks strong {font-size:22px;color:var(--dark);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+#propertyStats small {margin:0}
+.propertyHub details {border-top:1px solid var(--rule);padding-top:13px;font-size:14px}
+#historyBody p {margin:12px 0;color:var(--quiet)}
+.timeline {padding:0;margin:0;list-style:none}
+.timeline li {display:grid;grid-template-columns:175px 1fr auto;gap:14px;align-items:center;border-top:1px solid var(--rule);padding:12px 0}
+.timeline time {font-size:13px;color:#506366}
+.timeline button,.groupFile button {text-align:left;overflow-wrap:anywhere}
+.timeline li>div,.groupFile>div,.groupHeader>div {min-width:0;overflow-wrap:anywhere}
+.groupPager {margin:16px 0;font-size:14px;color:var(--text)}
+/* Health */
+.healthNav {margin:22px 0 18px;gap:3px;background:#e8efed;border-radius:9px;padding:4px;width:fit-content}
+.healthNav a {padding:8px 16px;border-radius:7px;font-size:14px;color:#52696c;font-weight:600}
+.healthNav a[aria-current] {background:white;color:var(--green);box-shadow:0 1px 4px #1f454922}
+.healthNav a:hover {color:var(--dark);background:#f5faf8}
+#healthResults {padding-bottom:22px}
+.coverageBox,.coverageTable,.fileGroup {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 4px #14394d05}
+.coverageRates,.coverageChecks {display:grid;grid-template-columns:1fr 1fr}
+.coverageRates>div {min-width:0;padding:22px 26px}
+.coverageRates>div+div,.coverageChecks>a+a {border-left:1px solid var(--rule)}
+.coverageRates progress {display:block;width:100%;accent-color:var(--green);margin:13px 0 9px;height:13px;border:0;background:#e4eeeb;border-radius:10px;overflow:hidden}
+.coverageRates progress::-webkit-progress-bar {background:#e4eeeb}
+.coverageRates progress::-webkit-progress-value {background:#19997c}
+.coverageRates>div+div progress::-webkit-progress-value {background:#4986ac}
+.coverageChecks {grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule)}
+.coverageChecks a {padding:18px 26px}
+.coverageChecks a:hover {background:#f4fbf8}
+.coverageChecks span {font-size:14px;justify-content:space-between;color:#496062;margin-bottom:5px;gap:5px}
+.coverageChecks svg {color:var(--green)}
+.healthCaption {margin:26px 0 16px}
+.healthCaption p {font-size:14px;color:#54696b;margin-top:5px}
+.coverageTable {overflow:auto}
+.coverageTable table {min-width:830px;table-layout:auto;font-variant-numeric:tabular-nums}
+.coverageTable th,.coverageTable td {display:table-cell;width:auto;text-align:right;padding:14px 16px}
+.coverageTable th:first-child,.coverageTable td:first-child {text-align:left;min-width:170px;white-space:normal}
+.coverageTable tbody th {text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;background:white;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+.coverageTable .text {text-align:left}
+.fileGroup {margin:14px 0;padding:0 22px 6px}
+.groupHeader {justify-content:space-between;padding:17px 0}
+.groupHeader h3 {font-size:17px}
+.groupFile {border-top:1px solid var(--rule);padding:13px 0}
+.groupFile>div {flex:1}
+.groupFile .tile {height:35px;width:35px;flex:none}
+.groupFile .tile svg {width:17px}
+.fileGroup>small {margin:5px 0 12px}
+@media(max-width:900px) {
+  .propertyOverview {grid-template-columns:1fr}
+  #propertyStats {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .coverageChecks a,.coverageRates>div {padding:16px}
+}
+@media(max-width:680px) {
+  .coverageRates {grid-template-columns:1fr}
+  .coverageChecks {grid-template-columns:1fr 1fr}
+  .coverageChecks a:nth-child(n+3) {border-top:1px solid var(--rule)}
+  .sourceTabs {gap:13px;overflow:auto}
+  .sourceTabs a {flex:none;font-size:13px;gap:4px}
+  .sourceTabs span {display:none}
+  .healthNav a {padding:7px 10px;font-size:13px}
+  .propertyHub {padding:16px}
+  .propertyOverview {margin:14px 0}
+  #propertyStats {grid-template-columns:1fr 1fr}
+  .timeline li {grid-template-columns:1fr auto;gap:6px}
+  .timeline time {grid-column:1/-1}
+  .groupFile {display:grid;grid-template-columns:1fr auto;justify-items:start;gap:5px}
+  .groupFile .tile {display:none}
+  .groupFile>div {grid-column:1/-1}
+  .bulkTools span {flex:1;min-width:40%}
+  .bulkTools button {font-size:13px;padding:0 10px}
+  .bulkTools button svg {display:none}
+  .reviewRow .reviewFile {max-width:100%}
+}

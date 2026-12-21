@@ -1,0 +1,266 @@
+"""Offline tests for Phase 9 interactive parcel map. No real county data or network calls."""
+import datetime as dt
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import threading
+import unittest
+from http.client import HTTPConnection
+from unittest.mock import patch
+
+from app import Server
+from library import AppError, Library, timestamp
+import maryland as md
+import parcel_map
+
+
+def _make_county_rows():
+    rows = []
+    # Six nearby Calvert parcels around Prince Frederick with real WGS84 coordinates.
+    coords = [
+        ("01", "100001", "100 MAIN ST", "38.538000", "-76.584000", "1", "A", "1"),
+        ("01", "100002", "104 MAIN ST", "38.538300", "-76.584200", "2", "A", "1"),
+        ("01", "100003", "108 MAIN ST", "38.538600", "-76.584400", "3", "A", "1"),
+        ("01", "100004", "112 MAIN ST", "38.538900", "-76.584600", "4", "A", "1"),
+        ("01", "100005", "116 MAIN ST", "38.539200", "-76.584800", "5", "A", "1"),
+        ("01", "100006", "200 FAR RD", "38.565000", "-76.595000", "6", "B", "2"),
+        ("01", "100007", "300 NO COORDS RD", "", "", "7", "B", "2"),
+    ]
+    for dist, num, addr, lat, lon, lot, blk, sec in coords:
+        rows.append(dict(zip(md.FIELDS, (
+            f"05{dist}{num}", "05", dist, num, addr, "Prince Frederick", "20678", "",
+            "1234", "55", sec, blk, lot, "43560", "S", lat, lon,
+            "EXAMPLE ESTATES", f"LT {lot} BLK {blk} SEC {sec}", "SYNTHETIC TEST",
+        ))))
+    return rows
+
+
+class ParcelMapTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Library(Path(tmp.name))
+        self.dir = md.Directory(self.db)
+        self.addCleanup(self.dir.close)
+        md.sync(self.dir.path, sample=_make_county_rows())
+        self.map = parcel_map.MapService(self.db, self.dir)
+
+    def _add_prop(self, parcel_id, address="100 MAIN ST"):
+        return self.db.create_property({
+            "parcel_id": parcel_id, "address": address,
+            "county": "Calvert", "state": "MD", "city": "Prince Frederick",
+        })
+
+    def _add_doc(self, pid, name, category, days_ago=0, project="CE-100"):
+        issued = (dt.date.today() - dt.timedelta(days=days_ago)).isoformat()
+        return self.db.add_document(BytesIO(name.encode()), len(name.encode()), name, {
+            "property_id": pid, "category": category, "doc_date": issued, "project_number": project,
+        })
+
+    def test_all_five_status_colors_and_filters(self):
+        # 1. Previous work (Green): doc older than 90 days
+        p_prev = self._add_prop("01-100001", "100 MAIN ST")
+        self._add_doc(p_prev["id"], "Boundary.dwg", "Boundary survey", days_ago=400, project="CE-010")
+
+        # 2. Active project (Blue): doc within 90 days
+        p_act = self._add_prop("01-100002", "104 MAIN ST")
+        self._add_doc(p_act["id"], "Site Plan.pdf", "Site plan", days_ago=10, project="CE-020")
+
+        # 3. Potential match (Yellow): pending suggestion linked to unassigned file
+        p_pend = self._add_prop("01-100003", "108 MAIN ST")
+        unassigned = self.db.add_document(BytesIO(b"dwg"), 3, "House.dwg", {"category": "House location"})
+        with self.db.connection(write=True) as conn:
+            conn.execute("UPDATE versions SET storage='link', source_key='k1', mtime_ns=1, location='\\\\s\\h.dwg' WHERE id=?",
+                         (unassigned["version_id"],))
+            conn.execute("""INSERT INTO match_candidates(document_id,property_id,reason,confidence,property_updated,decision)
+                VALUES(?,?,?,?,?,'pending')""", (unassigned["id"], p_pend["id"], "Address", "High", p_pend["updated_at"]))
+
+        # 4. Review (Red): duplicate tax account (two company properties share 01-100004)
+        self._add_prop("01-100004", "112 MAIN ST A")
+        self._add_prop("01-100004", "112 MAIN ST B")
+
+        # 5. Review (Red) via failed PDF on 01-100005
+        p_fail = self._add_prop("01-100005", "116 MAIN ST")
+        pdf_doc = self._add_doc(p_fail["id"], "Permit.pdf", "Permit", days_ago=5, project="CE-050")
+        with self.db.connection(write=True) as conn:
+            conn.execute("""INSERT INTO pdf_jobs(document_id,version_id,mode,state,updated_at)
+                VALUES(?,?,'auto','failed',?)""", (pdf_doc["id"], pdf_doc["version_id"], timestamp()))
+
+        summary = self.map.summary()
+        self.assertTrue(summary["available"])
+        self.assertEqual(summary["total"], 6)  # 7th record has no coords
+        self.assertEqual(summary["counts"], {
+            "review": 2, "pending": 1, "active": 1, "previous": 1, "none": 1,
+        })
+        self.assertEqual(summary["categories"]["Boundary survey"], 1)
+        self.assertEqual(summary["categories"]["CAD"], 1)
+        self.assertEqual(summary["categories"]["Permit"], 1)
+
+        # Background Float32Array has 6 (lon, lat) pairs = 48 bytes
+        bg = self.map.background_bytes()
+        self.assertEqual(len(bg), 6 * 8)
+        lon0, lat0 = struct.unpack("<ff", bg[:8])
+        self.assertAlmostEqual(lat0, 38.538, places=4)
+        self.assertAlmostEqual(lon0, -76.584, places=4)
+
+        # Status & category filters
+        only_review = self.map.viewport({"status": "review"})
+        self.assertEqual({p["parcel_id"] for p in only_review["items"]}, {"01-100004", "01-100005"})
+        self.assertEqual(only_review["public"], [])
+
+        only_boundary = self.map.viewport({"category": "Boundary survey"})
+        self.assertEqual([p["parcel_id"] for p in only_boundary["items"]], ["01-100001"])
+
+        only_cad = self.map.viewport({"category": "CAD"})
+        self.assertEqual([p["parcel_id"] for p in only_cad["items"]], ["01-100001"])
+
+        # Search query returns matching parcel regardless of tight viewport
+        search = self.map.viewport({"q": "200 far", "minLat": "38.53", "maxLat": "38.54"})
+        self.assertEqual([p["parcel_id"] for p in search["public"]], ["01-100006"])
+
+        # Detailed parcel payload includes review reasons & documents
+        fail_detail = self.map.parcel({"account": "01-100005"})
+        self.assertEqual(fail_detail["status"], "review")
+        self.assertIn("failed PDF", fail_detail["summary"]["review_reasons"][0])
+        self.assertEqual(len(fail_detail["documents"]), 1)
+
+    def test_neighbor_search_radius_and_boundary_filter(self):
+        p1 = self._add_prop("01-100001", "100 MAIN ST")
+        self._add_doc(p1["id"], "Old Boundary.dwg", "Boundary survey", days_ago=500)
+        p2 = self._add_prop("01-100002", "104 MAIN ST")
+        self._add_doc(p2["id"], "Site Plan.pdf", "Site plan", days_ago=20)
+
+        # From 01-100003, 01-100002 is closest (~123 ft), 01-100001 is ~245 ft, 01-100006 is > 1 mile away.
+        res = self.map.neighbors({"account": "01-100003", "radius_ft": "1000"})
+        ids = [item["parcel_id"] for item in res["items"]]
+        self.assertNotIn("01-100003", ids)
+        self.assertNotIn("01-100006", ids)
+        self.assertEqual(set(ids), {"01-100001", "01-100002", "01-100004", "01-100005"})
+        self.assertLessEqual(res["items"][0]["distance_ft"], res["items"][1]["distance_ft"])
+
+        # Filter neighbors to company work with boundary surveys only
+        boundary = self.map.neighbors({
+            "account": "01-100003", "radius_ft": "1000", "work_only": "1", "category": "Boundary survey",
+        })
+        self.assertEqual([item["parcel_id"] for item in boundary["items"]], ["01-100001"])
+
+        # Click hit-testing near 01-100001 resolves cleanly
+        clicked = self.map.parcel({"lat": "38.53802", "lon": "-76.58402", "max_ft": "500"})
+        self.assertEqual(clicked["parcel"]["parcel_id"], "01-100001")
+
+    def test_validation_rejects_bad_parameters(self):
+        with self.assertRaises(AppError):
+            self.map.viewport({"status": "bogus"})
+        with self.assertRaises(AppError):
+            self.map.viewport({"minLat": "39", "maxLat": "38"})
+        with self.assertRaises(AppError):
+            self.map.viewport({"category": "Unknown"})
+        with self.assertRaises(AppError):
+            self.map.parcel({"account": "99-999999"})
+        with self.assertRaises(AppError):
+            self.map.neighbors({"account": "01-100001", "radius_ft": "999999"})
+
+    def test_tile_proxy_bounds_validation_and_disk_cache(self):
+        calls = []
+        png = b"\x89PNG\r\n\x1a\nfake-tile"
+        jpg = b"\xff\xd8\xff\xe0fake-sat"
+
+        def fake_fetch(url, magic):
+            calls.append(url)
+            return jpg if url.endswith("/294") and "Imagery" in url else png
+
+        svc = parcel_map.MapService(self.db, self.dir, tile_fetcher=fake_fetch)
+        # Calvert County at z=10, x=294, y=393 is inside the Maryland bounding box.
+        data1, mime1 = svc.tile("road", 10, 294, 393)
+        data2, mime2 = svc.tile("road", 10, 294, 393)
+        self.assertEqual((data1, mime1), (png, "image/png"))
+        self.assertEqual((data2, mime2), (png, "image/png"))
+        self.assertEqual(len(calls), 1)  # Second request served from local cache.
+
+        sat, sat_mime = svc.tile("satellite", 10, 294, 393)
+        self.assertEqual((sat, sat_mime), (jpg, "image/jpeg"))
+        self.assertEqual(len(calls), 2)
+
+        # Reject bad layer, out-of-range zoom, out-of-range coordinates, and outside-Maryland tile.
+        with self.assertRaises(AppError):
+            svc.tile("other", 10, 294, 393)
+        with self.assertRaises(AppError):
+            svc.tile("road", 3, 1, 1)
+        with self.assertRaises(AppError):
+            svc.tile("road", 10, 9999, 393)
+        with self.assertRaises(AppError) as ctx:
+            svc.tile("road", 10, 100, 100)  # Far outside Maryland
+        self.assertEqual(ctx.exception.status, 403)
+
+        # Reject mismatched magic bytes without caching.
+        bad = parcel_map.MapService(self.db, self.dir, tile_fetcher=lambda *_: b"not-an-image")
+        with self.assertRaises(AppError) as ctx:
+            bad.tile("labels", 10, 294, 393)
+        self.assertEqual(ctx.exception.status, 502)
+
+
+class MapHttpTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, SITEFILE_POSTGRES_DSN="")
+        env.start()
+        self.addCleanup(env.stop)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        server = Server(Path(temp.name), port=0)
+        self.addCleanup(server.server_close)
+        self.port = server.server_port
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+    def get(self, path, status=200):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
+        try:
+            conn.request("GET", path)
+            res = conn.getresponse()
+            data = res.read()
+            self.assertEqual(res.status, status, (path, data[:200]))
+            return res.headers, data
+        finally:
+            conn.close()
+
+    def test_live_and_demo_map_routes_are_isolated(self):
+        for asset in ("/map.js", "/map.css"):
+            _, body = self.get(asset)
+            self.assertTrue(body)
+        # Empty live library has no county snapshot yet.
+        _, raw_live = self.get("/api/map/summary")
+        live = json.loads(raw_live)
+        self.assertFalse(live["available"])
+        self.assertEqual(live["total"], 0)
+        # Demo library serves deterministic fictional neighborhood parcels.
+        _, raw_demo = self.get("/demo/api/map/summary")
+        demo_summary = json.loads(raw_demo)
+        self.assertTrue(demo_summary["available"])
+        self.assertTrue(demo_summary["demo"])
+        self.assertGreater(demo_summary["total"], 50)
+        self.assertGreater(demo_summary["counts"]["pending"], 0)
+        self.assertGreater(demo_summary["counts"]["active"] + demo_summary["counts"]["previous"], 0)
+        # Binary background matches total parcel count * 8 bytes.
+        headers, bg = self.get("/demo/api/map/background")
+        self.assertEqual(headers["Content-Type"], "application/octet-stream")
+        self.assertEqual(len(bg), demo_summary["total"] * 8)
+        # Clicking a demo parcel returns documents and neighbors.
+        _, raw_vp = self.get("/demo/api/map/viewport")
+        vp = json.loads(raw_vp)
+        self.assertEqual(len(vp["items"]), 8)
+        pan = vp["items"][0]["parcel_id"]
+        _, raw_detail = self.get("/demo/api/map/parcel?account=" + pan)
+        detail = json.loads(raw_detail)
+        self.assertEqual(detail["parcel"]["parcel_id"], pan)
+        self.assertGreater(len(detail["documents"]), 0)
+        self.assertGreater(detail["neighbors_total"], 0)
+        # Live endpoint stays isolated from demo.
+        self.get("/api/map/parcel?account=" + pan, status=404)
+        # Tile route rejects invalid layers and outside-Maryland tiles.
+        self.get("/api/map/tile/evil/10/294/393", status=404)
+        self.get("/api/map/tile/road/10/100/100", status=403)

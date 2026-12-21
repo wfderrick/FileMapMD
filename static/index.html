@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sitefile · Document library</title>
+  <link rel="icon" href="/logo.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/sources.css">
+  <link rel="stylesheet" href="/pilot.css">
+  <link rel="stylesheet" href="/organization.css">
+  <link rel="stylesheet" href="/pdf.css">
+  <link rel="stylesheet" href="/maryland.css">
+  <link rel="stylesheet" href="/map.css">
+  <link rel="stylesheet" href="/cad.css">
+  <script defer src="/cad.js"></script>
+  <script defer src="/map.js"></script>
+  <script defer src="/maryland.js"></script>
+  <script defer src="/pdf.js"></script>
+  <script defer src="/organization.js"></script>
+  <script defer src="/pilot.js"></script>
+  <script defer src="/sources.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap topbar">
+      <a class="brand" href="#documents"><img src="/logo.svg" width="35" height="35" alt="">Sitefile</a>
+      <nav aria-label="Library">
+        <a href="#documents" data-icon="folder">Documents</a>
+        <a href="#properties" data-icon="map">Properties</a>
+        <a href="#starred" data-icon="star">Starred</a>
+        <a href="#sources" data-icon="server">Sources</a>
+      </nav>
+      <div class="actions">
+        <a class="mode" id="mode"></a>
+        <button class="icon help" title="Library help" aria-label="Library help" data-icon="help" id="help"></button>
+        <button class="primary" data-icon="plus" id="add">Add files</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="sourcesPage" hidden></section>
+    <div id="libraryPage">
+    <section class="hero">
+      <div class="map"></div>
+      <div class="intro">
+        <h1 id="heading">Document library</h1>
+        <div class="search">
+          <span data-icon="search"></span>
+          <input type="search" id="search" aria-label="Search library" maxlength="300" autocomplete="off"
+              placeholder="Search by address, parcel ID, project number, or filename">
+          <button class="icon" data-icon="x" id="clear" aria-label="Clear search" hidden></button>
+          <kbd>/</kbd>
+        </div>
+      </div>
+    </section>
+    <div id="drawingTabs" class="sourceTabs" hidden>
+      <a href="#documents">All documents</a><a href="#cad">Civil 3D drawings</a>
+    </div>
+    <div id="propertyTabs" class="sourceTabs" hidden>
+      <a href="#properties">Company properties</a>
+      <a href="#calvert">Calvert County directory</a>
+      <a href="#map">Property map</a>
+    </div>
+    <div id="countyStatus" hidden></div>
+    <div id="mapContainer" hidden></div>
+    <div id="property"></div>
+    <section id="controls" aria-label="Filters">
+      <div class="toolbar">
+        <div class="tools">
+          <label class="select"><span data-icon="type"></span><select id="category" aria-label="Document type"></select><span data-icon="down"></span></label>
+          <label class="select"><span data-icon="file"></span><select id="format" aria-label="File format"></select><span data-icon="down"></span></label>
+          <button id="more" class="secondary" data-icon="filter" aria-expanded="false" aria-controls="extra">Filters</button>
+          <button id="reset" class="text" hidden>Clear filters</button>
+        </div>
+        <div class="views">
+          <label class="select plain"><span data-icon="sort"></span><select id="sort" aria-label="Sort documents">
+            <option value="">Recently updated</option><option value="name">Document name</option>
+            <option value="property">Property</option><option value="date">Document date</option>
+            <option value="oldest">Oldest first</option>
+          </select><span data-icon="down"></span></label>
+          <div class="toggle" role="group" aria-label="View">
+            <button data-view="list" data-icon="list" class="icon" title="List view" aria-label="List view"></button>
+            <button data-view="grid" data-icon="grid" class="icon" title="Grid view" aria-label="Grid view"></button>
+          </div>
+        </div>
+      </div>
+      <div class="extra" id="extra" hidden>
+        <label>Source<select id="source_id"><option value="">All sources</option></select></label>
+        <label>Storage<select id="storage"><option value="">All files</option><option value="copy">Stored copies</option><option value="link">Linked files</option></select></label>
+        <label>Catalog health<select id="coverage"><option value="">All records</option><option value="unassigned">Active unassigned</option><option value="unclassified">Active unclassified</option><option value="missing">Missing files</option></select></label>
+        <label>PDF text<select id="pdf_state">
+          <option value="">Any status</option><option value="unprocessed">Unprocessed</option>
+          <option value="queued">Queued</option><option value="running">Processing</option>
+          <option value="ready">Searchable</option><option value="partial">Partial</option>
+          <option value="empty">No text</option><option value="failed">Failed</option>
+        </select></label>
+        <label>Document date from<input type="date" id="from"></label>
+        <label>Through<input type="date" id="to"></label>
+        <label>Project number<input id="project_number" placeholder="Exact number" maxlength="120"></label>
+        <label class="check"><input id="unassigned" type="checkbox">Unassigned only</label>
+      </div>
+    </section>
+    <section id="results" aria-label="Library results"></section>
+    <footer>
+      <span id="count" role="status"></span><div class="pager" id="pager"></div>
+    </footer>
+    </div>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <noscript>Enable JavaScript to use Sitefile.</noscript>
+</body>
+</html>
