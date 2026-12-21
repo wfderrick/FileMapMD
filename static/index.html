@@ -12,8 +12,10 @@
   <link rel="stylesheet" href="/pdf.css">
   <link rel="stylesheet" href="/maryland.css">
   <link rel="stylesheet" href="/map.css">
+  <link rel="stylesheet" href="/workflows.css">
   <link rel="stylesheet" href="/cad.css">
   <script defer src="/cad.js"></script>
+  <script defer src="/workflows.js"></script>
   <script defer src="/map.js"></script>
   <script defer src="/maryland.js"></script>
   <script defer src="/pdf.js"></script>
@@ -65,6 +67,7 @@
     </div>
     <div id="countyStatus" hidden></div>
     <div id="mapContainer" hidden></div>
+    <div id="savedBar" class="savedBar" hidden></div>
     <div id="property"></div>
     <section id="controls" aria-label="Filters">
       <div class="toolbar">
@@ -72,6 +75,8 @@
           <label class="select"><span data-icon="type"></span><select id="category" aria-label="Document type"></select><span data-icon="down"></span></label>
           <label class="select"><span data-icon="file"></span><select id="format" aria-label="File format"></select><span data-icon="down"></span></label>
           <button id="more" class="secondary" data-icon="filter" aria-expanded="false" aria-controls="extra">Filters</button>
+          <button id="saveSearch" class="secondary" type="button" data-icon="star" title="Save this search">Save search</button>
+          <button id="exportCsv" class="secondary" type="button" data-icon="download" title="Export matching rows to CSV">Export CSV</button>
           <button id="reset" class="text" hidden>Clear filters</button>
         </div>
         <div class="views">

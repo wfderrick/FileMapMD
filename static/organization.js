@@ -82,7 +82,11 @@ function reviewBatch(action) {
 function propertyOverview(p) {
   return `<section class="propDetails propertyHub">
     <div class="cardTop"><a class="text" href="#properties">${icon("left")}All properties</a>
-      <button class="secondary" data-editprop>${icon("edit")}Edit property</button></div>
+      <div class="buttons">
+        <a class="secondary" href="${apiBase}export/property/${p.id}.csv" download>${icon("download")}CSV</a>
+        <button type="button" class="secondary" data-watch-prop>${icon("star")}Watch</button>
+        <button class="secondary" data-editprop>${icon("edit")}Edit property</button>
+      </div></div>
     <div class="propertyOverview">
       <div><h2>${esc(lotLabel(p)||p.address||"Parcel "+p.parcel_id)}</h2>
         ${pairs([["Location",[place(p),p.zip].filter(Boolean).join(" ")],["Parcel ID",p.parcel_id],
@@ -103,6 +107,8 @@ async function loadPropertyHistory(id,num=1) {
     const h=await request("properties/"+id+"/history?page="+num+"&limit=8");
     if(!box.isConnected||property?.id!==id)return;
     const s=h.stats;
+    const watchBtn=$("[data-watch-prop]");
+    if(watchBtn&&typeof watchCurrentProperty==="function")watchBtn.onclick=()=>watchCurrentProperty(property,watchBtn);
     stats.innerHTML=[["Documents",s.documents],["Projects",s.projects],["CAD files",s.cad],["Linked",s.linked]]
       .map(([k,v])=>`<div><strong>${v.toLocaleString()}</strong><small>${k}</small></div>`).join("");
     box.innerHTML=h.total?`<p>Versions in the catalog, newest additions first. Download a specific stored version using its arrow. Linked files open their current version.</p>

@@ -66,6 +66,8 @@ class Matcher:
         self.projects = defaultdict(dict)
         self.plats = {}
         self.lots = defaultdict(list)
+        import workflows
+        self.subdiv_aliases = workflows.load_alias_map(conn)
         for row in conn.execute("""SELECT id,address,parcel_id,updated_at,
                                 subdivision,lot,block,section FROM properties"""):
             pid = row["id"]
@@ -80,6 +82,12 @@ class Matcher:
                 self.plats[pid] = plat
                 if all(plat[:2]):
                     self.lots[plat[:2]].append(pid)
+                    sub_key = " ".join(plat[0])
+                    for alias, canonical in self.subdiv_aliases.items():
+                        if sub_key == canonical:
+                            alias_plat = (tuple(alias.split()), plat[1])
+                            if pid not in self.lots[alias_plat]:
+                                self.lots[alias_plat].append(pid)
         for row in conn.execute("""SELECT DISTINCT property_id, project_number FROM documents
                                 WHERE property_id IS NOT NULL AND project_number<>''"""):
             self._add_code(row["property_id"], "Project", row["project_number"])
@@ -141,6 +149,10 @@ class Matcher:
             evidence[pid]["Project"] = number
 
         plat = _plat(facts)
+        sub_norm = " ".join(plat[0])
+        if sub_norm in self.subdiv_aliases:
+            canonical_words = tuple(self.subdiv_aliases[sub_norm].split())
+            plat = (canonical_words, plat[1], plat[2], plat[3])
         for pid in self.lots.get(plat[:2], ()):
             known = self.plats[pid]
             if any(a and b and a != b for a, b in zip(plat[2:], known[2:])):
@@ -198,11 +210,26 @@ _PENDING = """m.decision='pending' AND d.property_id IS NULL AND v.storage='link
 
 
 def queue(db, params):
-    from library import paged
+    from library import clean, paged, positive
+    clauses = [_PENDING]
+    args = []
+    conf = clean(params.get("confidence", ""), 20)
+    if conf in ("High", "Review"):
+        clauses.append("m.confidence=?")
+        args.append(conf)
+    if params.get("source_id"):
+        clauses.append("sf.source_id=?")
+        args.append(positive(params["source_id"], "source"))
+    text = clean(params.get("q", ""), 160).lower()
+    if text:
+        like = f"%{text}%"
+        clauses.append("""(lower(d.title) LIKE ? OR lower(v.location) LIKE ? OR lower(p.address) LIKE ?
+            OR lower(p.subdivision) LIKE ? OR lower(m.reason) LIKE ? OR lower(d.project_number) LIKE ?)""")
+        args.extend([like] * 6)
     with db.connection() as conn:
         return paged(conn, params, """m.document_id,m.property_id,m.reason,m.confidence,m.property_updated,
             d.title,v.filename,v.location AS source_path,sf.source_id,p.address,p.city,p.state,
-            p.county,p.parcel_id,p.subdivision,p.lot,p.block,p.section,d.project_number""", _FROM, [_PENDING], [],
+            p.county,p.parcel_id,p.subdivision,p.lot,p.block,p.section,d.project_number""", _FROM, clauses, args,
                      "m.confidence,m.document_id,m.property_id")
 
 

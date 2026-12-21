@@ -161,7 +161,8 @@ def full_schema():
     import health
     import pdf_index
     import cad_tools
-    return SCHEMA + indexer.SCHEMA + matching.SCHEMA + organization.SCHEMA + health.SCHEMA + pdf_index.SCHEMA + cad_tools.SCHEMA
+    import workflows
+    return SCHEMA + indexer.SCHEMA + matching.SCHEMA + organization.SCHEMA + health.SCHEMA + pdf_index.SCHEMA + cad_tools.SCHEMA + workflows.SCHEMA
 
 
 def open_library(data_dir):

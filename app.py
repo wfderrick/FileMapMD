@@ -22,6 +22,7 @@ import matching
 import maryland
 import parcel_map
 import cad_tools
+import workflows
 import health
 import pdf_index
 import organization
@@ -47,6 +48,8 @@ ASSETS = {
     "/maryland.css": ("maryland.css", "text/css; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/map.css": ("map.css", "text/css; charset=utf-8"),
+    "/workflows.js": ("workflows.js", "text/javascript; charset=utf-8"),
+    "/workflows.css": ("workflows.css", "text/css; charset=utf-8"),
     "/pdf.js": ("pdf.js", "text/javascript; charset=utf-8"),
     "/pdf.css": ("pdf.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -71,9 +74,11 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, data_dir, port=8765, *, worker=True):
         self.library = open_library(data_dir)
-        self.directory = maryland.Directory(self.library)
+        self.counties = maryland.CountyHub(self.library)
+        self.directory = self.counties.get("calvert")
+        self.sample_counties = None
         self.sample_directory = None
-        self.map = parcel_map.MapService(self.library, self.directory)
+        self.map = parcel_map.MapService(self.library, self.directory, hub=self.counties)
         self.sample_map = None
         self.indexer = Indexer(self.library)
         self.worker = worker
@@ -144,8 +149,9 @@ class Server(ThreadingHTTPServer):
                 self.sample_indexer = Indexer(db)
                 sample_sources(db, root, self.sample_indexer)
                 self.demo_pilots = PilotJobs(db.data_dir)
-                self.sample_directory = maryland.Directory(db, demo=True)
-                self.sample_map = parcel_map.MapService(db, self.sample_directory)
+                self.sample_counties = maryland.CountyHub(db, demo=True)
+                self.sample_directory = self.sample_counties.get("calvert")
+                self.sample_map = parcel_map.MapService(db, self.sample_directory, hub=self.sample_counties)
                 self.sample_pdf = pdf_index.PDFWorker(db)
                 self.sample_pdf.start()
                 self.demo = db
@@ -163,7 +169,12 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         super().server_close()
-        self.directory.close()
+        self.map.close()
+        if self.sample_map:
+            self.sample_map.close()
+        self.counties.close()
+        if self.sample_counties:
+            self.sample_counties.close()
         self.pilots.close()
         if self.demo_pilots:
             self.demo_pilots.close()
@@ -314,10 +325,42 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/api/calvert/directory", "/api/calvert/status"):
             directory = self.server.directory if db is self.server.library else self.server.sample_directory
             self.json(directory.status() if path.endswith("/status") else directory.search(params))
+        elif path == "/api/counties":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json({"items": hub.statuses()})
+        elif path == "/api/saved-searches":
+            self.json(workflows.list_saved_searches(db))
+        elif path == "/api/watchlists":
+            self.json(workflows.list_watchlists(db))
+        elif path == "/api/subdivision-aliases":
+            self.json(workflows.list_subdivision_aliases(db))
+        elif path in ("/api/export/documents.csv", "/api/export/properties.csv"):
+            if path.endswith("documents.csv"):
+                data = workflows.export_documents_csv(db, params)
+                name = "sitefile-documents.csv"
+            else:
+                data = workflows.export_properties_csv(db, params)
+                name = "sitefile-properties.csv"
+            self.headers_for(200, "text/csv; charset=utf-8", len(data))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.end_headers()
+            self.wfile.write(data)
+        elif match := re.fullmatch(r"/api/export/property/([1-9]\d{0,17})\.csv", path):
+            data = workflows.export_property_history_csv(db, int(match[1]))
+            self.headers_for(200, "text/csv; charset=utf-8", len(data))
+            self.send_header("Content-Disposition", f'attachment; filename="sitefile-property-{match[1]}.csv"')
+            self.end_headers()
+            self.wfile.write(data)
         elif path == "/api/map/background":
             service = self.server.map if db is self.server.library else self.server.sample_map
-            data = service.background_bytes()
+            data = service.background_bytes(params.get("county", "calvert"))
             self.headers_for(200, "application/octet-stream", len(data))
+            self.end_headers()
+            self.wfile.write(data)
+        elif match := re.fullmatch(r"/api/map/overlay/(flood|wetlands|contours|easements)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            data, mime = service.overlay_tile(match[1], int(match[2]), int(match[3]), int(match[4]))
+            self.headers_for(200, mime, len(data), cache="private, max-age=604800")
             self.end_headers()
             self.wfile.write(data)
         elif match := re.fullmatch(r"/api/map/tile/(road|satellite|labels|roads)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
@@ -326,11 +369,24 @@ class Handler(BaseHTTPRequestHandler):
             self.headers_for(200, mime, len(data), cache="private, max-age=604800")
             self.end_headers()
             self.wfile.write(data)
+        elif match := re.fullmatch(r"/api/map/parcels/(15)/(\d{1,7})/(\d{1,7})", path):
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            data = json.dumps(service.parcel_tile(int(match[1]), int(match[2]), int(match[3])),
+                              separators=(",", ":")).encode("ascii")
+            self.headers_for(200, "application/json", len(data), cache="private, max-age=604800")
+            self.end_headers()
+            self.wfile.write(data)
+        elif path == "/api/map/parcel-shape":
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json({"shape": service.parcel_shape(params.get("account", ""), params.get("county", "calvert"))})
+        elif path == "/api/map/cache":
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json(service.cache_status())
         elif path in ("/api/map/summary", "/api/map/viewport", "/api/map/parcel", "/api/map/neighbors"):
             service = self.server.map if db is self.server.library else self.server.sample_map
             action = path.rsplit("/", 1)[1]
             if action == "summary":
-                self.json(service.summary())
+                self.json(service.summary(params))
             elif action == "viewport":
                 self.json(service.viewport(params))
             elif action == "parcel":
@@ -442,7 +498,41 @@ class Handler(BaseHTTPRequestHandler):
                 directory.stop.set()
                 self.json(directory.status())
             else:
-                self.json(directory.adopt(meta), 201)
+                hub = self.server.counties if db is self.server.library else self.server.sample_counties
+                county_slug = meta.get("county") or "calvert"
+                if county_slug not in maryland.COUNTIES:
+                    raise AppError("Unknown Maryland county.")
+                self.json(hub.get(county_slug).adopt(meta), 201)
+        elif path == "/api/saved-searches":
+            self.json(workflows.create_saved_search(db, meta), 201)
+        elif match := re.fullmatch(r"/api/saved-searches/([1-9]\d{0,17})/(pin|delete)", path):
+            fn = workflows.toggle_saved_search_pin if match[2] == "pin" else workflows.delete_saved_search
+            self.json(fn(db, int(match[1])))
+        elif path == "/api/watchlists":
+            self.json(workflows.add_watchlist(db, meta), 201)
+        elif match := re.fullmatch(r"/api/watchlists/([1-9]\d{0,17})/(ack|delete)", path):
+            fn = workflows.ack_watchlist if match[2] == "ack" else workflows.delete_watchlist
+            self.json(fn(db, int(match[1])))
+        elif path == "/api/subdivision-aliases":
+            self.json(workflows.add_subdivision_alias(db, meta), 201)
+        elif match := re.fullmatch(r"/api/subdivision-aliases/([1-9]\d{0,17})/delete", path):
+            self.json(workflows.delete_subdivision_alias(db, int(match[1])))
+        elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/(refresh|cancel)", path):
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            directory = hub.get(match[1])
+            if match[2] == "refresh":
+                self.json(directory.start(), 202)
+            else:
+                directory.stop.set()
+                self.json(directory.status())
+        elif path in ("/api/map/cache/prefetch", "/api/map/cache/cancel", "/api/map/cache/clear"):
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            if path.endswith("/prefetch"):
+                self.json(service.start_prefetch(meta), 202)
+            elif path.endswith("/cancel"):
+                self.json(service.cancel_prefetch())
+            else:
+                self.json(service.clear_cache())
         elif path == "/api/calvert/preview":
             if db is not self.server.library:
                 raise AppError("Maryland lookup is disabled in the sample.", 403)

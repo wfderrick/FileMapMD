@@ -214,13 +214,13 @@ async function route() {
   $(".hero").hidden=!!mapMatch;
   $$("#propertyTabs a").forEach(a=>a.hash===(mapMatch?"#map":directory?"#calvert":"#properties")?
     a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
-  const onSources = ["#sources","#review","#pilot","#pdf","#server",...healthRoutes].includes(location.hash);
+  const onSources = ["#sources","#review","#pilot","#pdf","#server","#workflows",...healthRoutes].includes(location.hash);
   $("#sourcesPage").hidden=!onSources;
   $("#libraryPage").hidden=onSources;
   if (onSources) {
     section="sources"; property=null;
     $$("nav a").forEach(a=>a.hash==="#sources"?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
-    $("#add").hidden=demo||["#pilot","#pdf","#server"].includes(location.hash)||healthRoutes.includes(location.hash);
+    $("#add").hidden=demo||["#pilot","#pdf","#server","#workflows"].includes(location.hash)||healthRoutes.includes(location.hash);
     $("#add").innerHTML=icon("plus")+"Add source";
     window.scrollTo(0,0);
     return sourcesPage();
@@ -312,6 +312,7 @@ async function route() {
     }
   } catch(err) {toast(err.message);}
   document.title=$("#heading").textContent+" · Sitefile"+(demo?" sample":"");
+  if(typeof loadSavedSearchBar==="function")loadSavedSearchBar($("#savedBar"),section);
   window.scrollTo(0,0);
   await refresh();
 }
@@ -619,6 +620,8 @@ function bind() {
     $("#extra").hidden=!$("#extra").hidden;
     $("#more").setAttribute("aria-expanded",String(!$("#extra").hidden));
   };
+  if($("#saveSearch"))$("#saveSearch").onclick=()=>typeof openSaveSearchDialog==="function"&&openSaveSearchDialog();
+  if($("#exportCsv"))$("#exportCsv").onclick=()=>typeof exportCurrentCsv==="function"&&exportCurrentCsv();
   for(const key of [...fields,"unassigned"]) $("#"+key).onchange=()=>{page=1;refresh();};
   document.addEventListener("click",action);
   document.addEventListener("keydown",e=>{

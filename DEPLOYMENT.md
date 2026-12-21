@@ -11,7 +11,7 @@ From the distribution, run commands in the server directory. Publish only the si
 - Give the worker a domain service account with read and traverse rights on the approved UNC folders. Use a group managed service account (gMSA) authorized on the server for the task template. Grant it batch logon and access to its dedicated local data and backup destinations. Only IT should be able to modify application code, Python, PostgreSQL tools or task definitions.
 - Create a dedicated UTF-8 database. The worker connects as the Sitefile schema owner. Create a separate, non-owner PostgreSQL login named sitefile_portal with CONNECT and no inherited catalog rights. Neither login needs superuser privileges.
 - Store a libpq service file containing a [sitefile] section outside both application folders. Set host, port, dbname, user, approved authentication and connection protection. For remote TLS use sslmode=verify-full and a trusted sslrootcert. Restrict the file and any password file to the relevant service and administrators. Never put secrets in scripts or machine-wide environment variables. The portal uses its own protected Npgsql configuration.
-- Prepare separate directories for the library and backup sets. Keep both outside indexed shares. Use UNC paths instead of mapped letters and check for alternate paths to the same folder.
+- Prepare separate directories for the library and backup sets. Keep both outside indexed shares. Use UNC paths instead of mapped letters and check for alternate paths to the same folder. The optional `map-tiles/` cache inside the data directory holds disposable public map imagery and parcel boundaries and can be excluded from backups.
 
 ~~~powershell
 python -m venv .venv

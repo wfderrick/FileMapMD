@@ -1,5 +1,5 @@
-.hero[hidden] + #drawingTabs + #propertyTabs {margin-top:22px}
-.mapShell {display:flex;flex-direction:column;gap:14px;padding-bottom:34px}
+.hero[hidden] + #drawingTabs + #propertyTabs {margin-top:14px;margin-bottom:14px}
+.mapShell {display:flex;flex-direction:column;gap:10px;padding-bottom:16px}
 .mapToolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .mapSearchWrap {position:relative;flex:1;min-width:260px}
 .mapSearch {height:44px;display:flex;align-items:center;gap:10px;background:white;border:1px solid var(--line);border-radius:10px;padding:0 14px;color:#4f726b;box-shadow:0 1px 2px #14394d06}
@@ -19,7 +19,15 @@
 .mapDropEmpty {padding:12px;color:var(--quiet);font-size:14px}
 #mapCategory {height:44px;line-height:42px;border:1px solid var(--line);border-radius:10px;background:white;padding:0 14px;font-size:14px;font-weight:550;color:var(--text)}
 .mapDemoBadge {display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--dark);background:#ecf7f2;border:1px solid #c5dfd5;border-radius:9px;padding:9px 12px;white-space:nowrap}
-.mapDemoLink {height:44px}
+.mapDemoLink,.mapCacheBtn {height:44px}
+.mapCacheBtn {padding:0 13px;font-size:13.5px}
+.mapCacheGrid {display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.mapCacheGrid>div {background:#f4f8f7;border:1px solid var(--rule);border-radius:9px;padding:9px 10px}
+.mapCacheGrid b {display:block;font-size:15px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.mapCacheGrid small {font-size:11.5px;margin-top:2px}
+.mapPrefetchStatus {background:#f2f8f6;border:1px solid #c5dfd5;border-radius:10px;padding:11px 13px;margin:12px 0;font-size:13px}
+.mapPrefetchStatus progress {width:100%;accent-color:var(--green);height:8px;margin-top:6px}
+.mapCacheActions {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;flex-wrap:wrap}
 .mapLegend {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mapLegendItem {display:inline-flex;align-items:center;gap:7px;background:white;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:550;color:var(--text)}
 .mapLegendItem b {font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}
@@ -28,8 +36,8 @@
 .mapLegendItem[aria-pressed="true"] b {color:var(--dark)}
 .mapTotal {margin-left:auto;font-size:12.5px;color:var(--quiet);font-variant-numeric:tabular-nums}
 
-.mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:16px;align-items:stretch;min-height:600px}
-.mapStage {position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#eef4f4;min-height:580px;box-shadow:0 2px 6px #14394d08}
+.mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:14px;align-items:stretch;height:clamp(460px,calc(100vh - 285px),760px);min-height:0}
+.mapStage {position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#eef4f4;height:100%;min-height:0;box-shadow:0 2px 6px #14394d08}
 .mapCanvas {width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .mapCanvas.grabbing {cursor:grabbing}
 .mapTip {position:absolute;pointer-events:none;background:rgba(22,47,49,.95);color:white;border-radius:9px;padding:8px 11px;max-width:240px;box-shadow:0 6px 18px #102a3030;z-index:5}
@@ -41,6 +49,19 @@
 .mapLayerSwitch button[aria-pressed="true"] {background:var(--green);color:white}
 .mapLabelsToggle {display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.94);border:1px solid #cddbdb;border-radius:9px;padding:0 10px;min-height:34px;font-size:12.5px;font-weight:600;color:var(--ink);box-shadow:0 2px 8px #14394d18;cursor:pointer}
 .mapLabelsToggle input {accent-color:var(--green);margin:0}
+.mapMenuWrap {position:relative}
+.mapMenuBtn {background:rgba(255,255,255,.94);border:1px solid #cddbdb;border-radius:9px;padding:0 11px;min-height:34px;font-size:12.5px;font-weight:600;color:var(--ink);box-shadow:0 2px 8px #14394d18}
+.mapMenuBtn:hover,.mapMenuBtn[aria-expanded="true"] {background:#eef7f4;border-color:#9fc9bc}
+.mapMenu {position:absolute;top:calc(100% + 6px);left:0;z-index:12;min-width:265px;background:white;border:1px solid var(--line);border-radius:11px;box-shadow:0 10px 26px #102a3026;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.mapMenu h4 {margin:4px 0 2px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--quiet)}
+.mapMenuRow {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--ink)}
+.mapMenuRow label {display:flex;align-items:center;gap:7px;cursor:pointer;min-width:0}
+.mapMenuRow input {accent-color:var(--green);margin:0}
+.mapMenuRow small {color:var(--quiet);font-size:11.5px;white-space:nowrap}
+.mapMenuRow .text {font-size:12px;padding:0;min-height:0}
+.mapCountyRight {display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.mapCountyErr {color:#954118;font-size:11.5px;margin:-4px 0 2px;display:block}
+.mapMenuSep {border:none;border-top:1px solid var(--rule);margin:4px 0}
 .mapAttribution {position:absolute;right:58px;bottom:14px;background:rgba(255,255,255,.88);border:1px solid #d5e1e1;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#415659;pointer-events:none;max-width:calc(100% - 220px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mapTipHead {display:flex;align-items:center;gap:7px}
 .mapTip strong {color:white;font-size:13px}
@@ -51,7 +72,7 @@
 .mapZoomControls button {width:36px;height:36px;border-radius:0}
 .mapZoomControls button+button {border-top:1px solid var(--rule)}
 
-.mapInspector {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 6px #14394d06;overflow:auto;max-height:660px}
+.mapInspector {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 6px #14394d06;overflow:auto;height:100%;min-height:0}
 .mapInspectorEmpty {padding:40px 26px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
 .mapInspectorEmpty p {color:var(--quiet);font-size:14px;line-height:1.5}
 .mapTipText {background:#f2f8f6;padding:10px 12px;border-radius:9px;font-size:12.5px!important}
@@ -95,8 +116,8 @@
 .mapLoading {padding:48px;text-align:center;color:var(--quiet)}
 
 @media(max-width:1020px) {
-  .mapWorkspace {grid-template-columns:1fr;min-height:0}
-  .mapStage {min-height:460px}
-  .mapInspector {max-height:none}
+  .mapWorkspace {grid-template-columns:1fr;height:auto;min-height:0}
+  .mapStage {height:460px;min-height:460px}
+  .mapInspector {height:auto;max-height:none}
   .mapTotal {margin-left:0;width:100%}
 }

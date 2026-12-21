@@ -201,6 +201,111 @@ class ParcelMapTests(unittest.TestCase):
             bad.tile("labels", 10, 294, 393)
         self.assertEqual(ctx.exception.status, 502)
 
+    def test_parcel_polygons_cache_cap_lru_and_prefetch(self):
+        import time
+        fetched = []
+
+        def fake_parcels(params):
+            fetched.append(params)
+            return [{"id": "01-100001", "g": [[[-76.584, 38.538], [-76.583, 38.538],
+                                               [-76.583, 38.539], [-76.584, 38.539],
+                                               [-76.584, 38.538]]]}]
+
+        # Sample Calvert parcel tile at zoom 15 (near Solomons, MD)
+        tx, ty = parcel_map._latlon_to_tile(38.326, -76.460, 15)
+        svc = parcel_map.MapService(self.db, self.dir, parcel_fetcher=fake_parcels)
+        items1 = svc.parcel_tile(15, tx, ty)
+        items2 = svc.parcel_tile(15, tx, ty)
+        self.assertEqual(len(items1), 1)
+        self.assertEqual(items1, items2)
+        self.assertEqual(len(fetched), 1)  # Cached on disk
+
+        shape1 = svc.parcel_shape("01-100001")
+        shape2 = svc.parcel_shape("01-100001")
+        self.assertEqual(shape1, shape2)
+        self.assertEqual(len(fetched), 2)
+
+        with self.assertRaises(AppError):
+            svc.parcel_tile(14, tx // 2, ty // 2)
+        with self.assertRaises(AppError):
+            svc.parcel_tile(15, 100, 100)  # Outside Maryland
+
+        # Compact GeoJSON strips ROW corridors and converts 05-prefixed ACCTIDs
+        sample_geo = json.dumps({"features": [
+            {"properties": {"ACCTID": "ROW"}, "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}},
+            {"properties": {"ACCTID": "0501000012"}, "geometry": {"type": "Polygon", "coordinates": [[[-76.46, 38.32], [-76.459, 38.32], [-76.459, 38.321], [-76.46, 38.32]]]}},
+        ]}).encode()
+        compacted = parcel_map._compact_polygon_features(sample_geo)
+        self.assertEqual([c["id"] for c in compacted], ["01-000012"])
+
+        # LRU cache eviction keeps newest files under cap
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 200
+        cap_svc = parcel_map.MapService(self.db, self.dir, tile_fetcher=lambda *_: png, cache_limit_bytes=450)
+        cap_svc.clear_cache()
+        cap_svc.tile("road", 10, 294, 393)
+        time.sleep(0.02)
+        cap_svc.tile("road", 10, 294, 394)
+        time.sleep(0.02)
+        cap_svc.tile("road", 10, 294, 395)
+        removed = cap_svc.prune_cache()
+        self.assertGreaterEqual(removed, 1)
+        self.assertLessEqual(cap_svc.cache_status()["bytes"], 450)
+
+        # Offline prefetch runs cleanly and populates cache
+        cap_svc.clear_cache()
+        cap_svc.cache_limit_bytes = 50 * 1024 * 1024
+        cap_svc.start_prefetch({"layer": "road", "min_zoom": 10, "max_zoom": 11})
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            st = cap_svc.cache_status()["prefetch"]
+            if not st["running"]:
+                break
+            time.sleep(0.05)
+        self.assertFalse(st["running"])
+        self.assertGreater(st["downloaded"], 0)
+        self.assertEqual(st["failed"], 0)
+        cleared = cap_svc.clear_cache()
+        self.assertEqual(cleared["files"], 0)
+
+    def test_legacy_db_upgrades_to_rtree_and_sql_snapshot(self):
+        from contextlib import closing
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_db = Library(Path(tmp))
+            legacy_dir = md.Directory(legacy_db)
+            self.addCleanup(legacy_dir.close)
+            # Create a legacy-schema snapshot without lat/lon columns, parcel_rtree, or map_cache.
+            with closing(sqlite3.connect(legacy_dir.path)) as conn:
+                conn.executescript("""
+                    CREATE TABLE info (total INTEGER, refreshed TEXT, source_stamp INTEGER);
+                    CREATE TABLE accounts (account TEXT PRIMARY KEY, address TEXT NOT NULL, city TEXT NOT NULL, record TEXT NOT NULL);
+                    CREATE VIRTUAL TABLE directory_search USING fts5(body, tokenize='unicode61 remove_diacritics 2');
+                """)
+                rec = {
+                    "parcel_id": "01-000012", "county": "Calvert", "state": "MD",
+                    "address": "14370 SEDWICK AVE", "city": "SOLOMONS", "zip": "20688",
+                    "unit": "", "subdivision_code": "", "plat": "", "section": "", "block": "", "lot": "",
+                    "acres": "0.22", "latitude": "38.326159", "longitude": "-76.460381",
+                    "legal": "IMPS (Improvements). LT 5 SEC 8 · 14370 SEDWICK AVE · AVONDALE",
+                }
+                conn.execute("INSERT INTO accounts VALUES(?,?,?,?)", ("01-000012", rec["address"], rec["city"], json.dumps(rec)))
+                conn.execute("INSERT INTO directory_search(rowid,body) VALUES(1,?)", ("14370 SEDWICK AVE SOLOMONS AVONDALE LT 5 SEC 8",))
+                conn.execute("INSERT INTO info VALUES(1,'2026-12-21T00:00:00+00:00',1)")
+                conn.commit()
+            self.assertTrue(md.ensure_spatial_index(legacy_dir.path))
+            self.assertFalse(md.ensure_spatial_index(legacy_dir.path))  # Idempotent!
+            svc = parcel_map.MapService(legacy_db, legacy_dir)
+            self.assertEqual(svc.summary()["total"], 1)
+            self.assertEqual(len(svc.background_bytes()), 8)
+            vp = svc.viewport({"minLat": "38.32", "maxLat": "38.33", "minLon": "-76.47", "maxLon": "-76.45"})
+            self.assertEqual([p["parcel_id"] for p in vp["public"]], ["01-000012"])
+            self.assertEqual(vp["public"][0]["subdivision_name"], "Avondale")
+            self.assertEqual(vp["public"][0]["lot"], "5")
+            detail = svc.parcel({"lat": "38.3262", "lon": "-76.4604", "max_ft": "500"})
+            self.assertEqual(detail["parcel"]["parcel_id"], "01-000012")
+            found = svc.viewport({"q": "Avondale"})
+            self.assertEqual([p["parcel_id"] for p in found["public"]], ["01-000012"])
+
 
 class MapHttpTests(unittest.TestCase):
     def setUp(self):
@@ -264,3 +369,9 @@ class MapHttpTests(unittest.TestCase):
         # Tile route rejects invalid layers and outside-Maryland tiles.
         self.get("/api/map/tile/evil/10/294/393", status=404)
         self.get("/api/map/tile/road/10/100/100", status=403)
+        # Demo parcel polygons return fictional lot shapes; cache prefetch disabled in demo.
+        tx, ty = parcel_map._latlon_to_tile(38.545, -76.592, 15)
+        _, raw_poly = self.get(f"/demo/api/map/parcels/15/{tx}/{ty}")
+        self.assertGreater(len(json.loads(raw_poly)), 0)
+        _, raw_cache = self.get("/api/map/cache")
+        self.assertIn("limit_mb", json.loads(raw_cache))

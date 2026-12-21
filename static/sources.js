@@ -1,6 +1,6 @@
 "use strict";
 // Operator-only controls. Shared icons, dialogs, and HTTP helpers live in app.js.
-let sourceTimer, sourceRequest=0, reviewPage=1, currentSources=[];
+let sourceTimer, sourceRequest=0, reviewPage=1, currentSources=[], reviewFilter={confidence:"",source_id:"",q:""};
 const scanDate = iso => iso ? new Date(iso).toLocaleString(undefined,
   {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "—";
 const statusText = {queued:"Queued",running:"Scanning",idle:"Scan complete",paused:"Paused",
@@ -98,12 +98,12 @@ function reviewRow(row) {
 
 async function loadSources() {
   if(location.hash==="#server")return deploymentPage();
-  if(["#pilot","#pdf"].includes(location.hash)||healthRoutes.includes(location.hash))return;
+  if(["#pilot","#pdf","#workflows"].includes(location.hash)||healthRoutes.includes(location.hash))return;
   clearTimeout(sourceTimer);
   const key=++sourceRequest, review=location.hash==="#review", target=$("#sourceBody");
   try {
     const [status, queue] = await Promise.all([
-      request("sources"), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1))
+      request("sources"), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):""))
     ]);
     if(section!=="sources"||key!==sourceRequest||!target.isConnected)return;
     currentSources=status.items;
@@ -125,11 +125,11 @@ async function loadSources() {
   }
 }
 function renderReview(queue) {
-  if (!queue.total) return '<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2>'+
+  if (!queue.total) return reviewFilterBar()+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2>'+
     '<p>Create properties, then scan your sources to find matching addresses, parcel IDs, and project numbers.</p>'+
     '<a class="secondary" href="#properties">View properties</a></div>';
   return '<p class="scanCaption">Review the evidence before assigning a file. Dismissing a suggestion keeps the document unassigned.</p>'+
-    bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>'+
+    reviewFilterBar()+bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>'+
     (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+
       '<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"");
 }
@@ -146,23 +146,32 @@ async function sourcesPage() {
   const review=location.hash==="#review", pilot=location.hash==="#pilot";
   const health=healthRoutes.includes(location.hash), pdf=location.hash==="#pdf";
   reviewPage=1;
-  const server=location.hash==="#server";
-  document.title=(server?"Server deployment":pdf?"PDF text":health?"Catalog health":pilot?"Pilot":review?"Match review":"Sources")+" · Sitefile";
+  const server=location.hash==="#server", wf=location.hash==="#workflows";
+  document.title=(wf?"Workflows":server?"Server deployment":pdf?"PDF text":health?"Catalog health":pilot?"Pilot":review?"Match review":"Sources")+" · Sitefile";
   const page=$("#sourcesPage");
   page.onchange=null;
   page.innerHTML='<div class="sourceHead"><h1>Indexing</h1><div><span id="backend"></span>'+
     '<button class="icon" aria-label="Refresh status" title="Refresh status" data-refresh>'+icon("refresh")+'</button></div></div>'+
-    '<div class="sourceTabs"><a href="#sources" '+(!review&&!pilot&&!health&&!pdf&&!server?'aria-current="page"':'')+'>Sources <span id="sourceCount"></span></a>'+
+    '<div class="sourceTabs"><a href="#sources" '+(!review&&!pilot&&!health&&!pdf&&!server&&!wf?'aria-current="page"':'')+'>Sources <span id="sourceCount"></span></a>'+
     '<a href="#review" '+(review?'aria-current="page"':'')+'>Match review <span id="matchCount"></span></a>'+
     '<a href="#pdf" '+(pdf?'aria-current="page"':'')+'>PDF text</a>'+
     '<a href="#health" '+(health?'aria-current="page"':'')+'>Health</a>'+
+    '<a href="#workflows" '+(wf?'aria-current="page"':'')+'>Workflows</a>'+
     '<a href="#pilot" '+(pilot?'aria-current="page"':'')+'>Pilot</a>'+
     '<a href="#server" '+(server?'aria-current="page"':'')+'>Server</a></div>'+
     '<div id="sourceBody" aria-label="Indexing activity"><p class="scanCaption">Loading…</p></div>';
+  if(wf)return workflowsPage(page);
   if(pdf)return pdfPage(page);
   if(pilot)return pilotPage(page);
   if(health)return healthPage(page);
-  if(review)page.onchange=e=>updateSelection(page,e.target);
+  if(review)page.onchange=e=>{
+    if(e.target.dataset.rf){
+      reviewFilter[e.target.dataset.rf]=e.target.value;
+      reviewPage=1;
+      return loadSources();
+    }
+    updateSelection(page,e.target);
+  };
   page.onclick=async e=>{
     const btn=e.target.closest("button");
     if(!btn||btn.disabled)return;
@@ -223,4 +232,19 @@ async function deploymentPage() {
   } catch(e) {
     if(key===sourceRequest&&body?.isConnected)body.innerHTML='<div class="empty"><p>'+esc(e.message)+'</p><button data-refresh class="secondary">Retry</button></div>';
   }
+}
+
+function reviewFilterBar() {
+  return `<div class="reviewFilters">
+    <select data-rf="confidence" aria-label="Filter by confidence">
+      <option value="">All confidence</option>
+      <option value="High" ${reviewFilter.confidence==="High"?"selected":""}>High confidence</option>
+      <option value="Review" ${reviewFilter.confidence==="Review"?"selected":""}>Needs review</option>
+    </select>
+    <select data-rf="source_id" aria-label="Filter by source">
+      <option value="">All sources</option>
+      ${currentSources.map(s=>`<option value="${s.id}" ${String(reviewFilter.source_id)===String(s.id)?"selected":""}>${esc(s.name)}</option>`).join("")}
+    </select>
+    <input type="search" data-rf="q" value="${esc(reviewFilter.q)}" placeholder="Filter by filename, address, subdivision, or project…" maxlength="160">
+  </div>`;
 }

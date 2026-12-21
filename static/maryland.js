@@ -52,7 +52,7 @@ function countyRow(p,i) {
     <span class="countyAddress"><strong>${esc(countyStreet(p))}</strong>
       <small>${esc([place(p),p.zip].filter(Boolean).join(" "))}</small></span>
     <span class="countyPan">${esc(p.parcel_id)}</span>
-    <span class="countyLegal">${esc(countyPlat(p)||"—")}<small>${esc(p.legal)}</small></span>
+    <span class="countyLegal">${esc(countyPlat(p)||p.subdivision_name||"—")}<small>${esc([p.subdivision_name&&countyPlat(p)?p.subdivision_name:"",p.legal].filter(Boolean).join(" · "))}</small></span>
     <span class="countyArea">${p.acres?esc(p.acres)+" ac":"—"}</span>
     <span class="countyWork">${history?`<b>${history}</b>`:"Not in library"}</span>${icon("right")}
     </button>`;
@@ -67,7 +67,7 @@ function showCounty(p,status) {
     <h3>Calvert County · Maryland</h3>
     ${pairs([["Tax account",p.parcel_id],["Full account","05-"+p.parcel_id],
       ["Lot",p.lot||"—"],["Block",p.block||"—"],["Section",p.section||"—"],
-      ["Plat number",p.plat||"—"],["Subdivision code",p.subdivision_code||"—"],
+      ["Plat number",p.plat||"—"],["Subdivision",p.subdivision_name||p.subdivision_code||"—"],
       ["Land area",p.acres?p.acres+" acres":"—"],
       ["Latitude",p.latitude],["Longitude",p.longitude]])}
     <h3>Legal description</h3><p class="countyDescription">${esc(p.legal||"Unavailable")}</p>
