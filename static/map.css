@@ -1,5 +1,5 @@
 .hero[hidden] + #drawingTabs + #propertyTabs {margin-top:14px;margin-bottom:14px}
-.mapShell {display:flex;flex-direction:column;gap:10px;padding-bottom:16px}
+.mapShell {display:flex;flex-direction:column;gap:10px;padding:16px 0}
 .mapToolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .mapSearchWrap {position:relative;flex:1;min-width:260px}
 .mapSearch {height:44px;display:flex;align-items:center;gap:10px;background:white;border:1px solid var(--line);border-radius:10px;padding:0 14px;color:#4f726b;box-shadow:0 1px 2px #14394d06}
@@ -36,7 +36,7 @@
 .mapLegendItem[aria-pressed="true"] b {color:var(--dark)}
 .mapTotal {margin-left:auto;font-size:12.5px;color:var(--quiet);font-variant-numeric:tabular-nums}
 
-.mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:14px;align-items:stretch;height:clamp(460px,calc(100vh - 285px),760px);min-height:0}
+.mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:14px;align-items:stretch;height:clamp(460px,calc(100vh - 230px),840px);min-height:0}
 .mapStage {position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#eef4f4;height:100%;min-height:0;box-shadow:0 2px 6px #14394d08}
 .mapCanvas {width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .mapCanvas.grabbing {cursor:grabbing}
@@ -88,7 +88,10 @@
 .mapPending a {min-height:32px;padding:0 10px;font-size:12.5px}
 .mapMeta dl {display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;font-size:13px}
 .mapMeta dt {font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--quiet);font-weight:600}
-.mapMeta dd {color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+.mapMeta dd {color:var(--ink);font-weight:500;overflow-wrap:anywhere;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mapCopyBtn {display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:5px;color:var(--quiet);flex:none;opacity:.65}
+.mapCopyBtn:hover {opacity:1;background:#eef6f4;color:var(--green)}
+.mapCopyBtn svg {width:13px;height:13px}
 .mapMeta div:last-child {grid-column:1/-1}
 .mapLegal {font-size:12.5px;color:var(--text);background:#f4f8f7;padding:9px 11px;border-radius:8px;overflow-wrap:anywhere}
 .mapSection {border-top:1px solid var(--rule);padding-top:13px;display:flex;flex-direction:column;gap:9px}

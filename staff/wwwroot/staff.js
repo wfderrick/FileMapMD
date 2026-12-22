@@ -16,7 +16,8 @@ let pending;
 let toastTimer;
 
 function notify(text) {
-  const notice = byId("notice");
+  const notice = [...document.querySelectorAll("dialog[open] .feedback")].at(-1) || byId("notice");
+  for (const banner of document.querySelectorAll(".toast")) banner.hidden = true;
   notice.textContent = text;
   notice.hidden = false;
   clearTimeout(toastTimer);
@@ -38,7 +39,7 @@ async function copyPath(code) {
   }
 }
 
-function row(file) {
+function row(file, context = "search") {
   const entry = byId("hit").content.firstElementChild.cloneNode(true);
   const name = file.path.split("\\").pop();
   const ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "file").toUpperCase();
@@ -48,14 +49,14 @@ function row(file) {
   if (ext === "PDF") badge.classList.add("pdf");
   entry.querySelector("h3").textContent = file.title || name;
   entry.querySelector("small").textContent = [
-    file.category, file.address, file.parcel && "Parcel " + file.parcel, file.project && "Project " + file.project
+    file.category, file.address, file.county, file.parcel && "Parcel " + file.parcel, file.project && "Project " + file.project
   ].filter(Boolean).join("  ·  ");
   const code = entry.querySelector("code");
   code.textContent = file.path;
   const button = entry.querySelector("button");
   button.setAttribute("aria-label", "Copy path for " + name);
   button.addEventListener("click", () => copyPath(code));
-  if (canProject && file.project && !projectMode) {
+  if (canProject && file.project && (context !== "search" || !projectMode)) {
     const project = document.createElement("button");
     project.className = "text project";
     project.textContent = "Show project " + file.project;
@@ -66,12 +67,14 @@ function row(file) {
     });
     entry.querySelector("small").after(project);
   }
+  staffDesk.decorate(entry, file, context);
   return entry;
 }
 
 function reset() {
   pending?.abort();
   pending = null;
+  staffDesk.prepare(false);
   input.value = lastQuery = "";
   input.setCustomValidity("");
   files.replaceChildren();
@@ -90,16 +93,20 @@ async function search(text, target, project = false) {
   pending?.abort();
   const request = new AbortController();
   pending = request;
+  staffDesk.prepare(project);
   results.hidden = true;
   byId("guide").hidden = true;
   files.replaceChildren();
   message.textContent = "Searching shared folders and checking access…";
   try {
+    await sessionReady;
+    if (pending !== request) return;
     const response = await fetch("search", {
       method: "POST", credentials: "same-origin", mode: "same-origin",
       headers: {"Content-Type": "application/json", "X-Sitefile": "1"},
       body: JSON.stringify({text, batch: target, project}), signal: request.signal
     });
+    if (pending !== request) return;
     if (!response.ok) {
       message.textContent = response.status === 401 || response.status === 403
         ? "Windows access to staff search was denied. Contact your administrator."
@@ -111,7 +118,8 @@ async function search(text, target, project = false) {
     lastQuery = text;
     batch = target;
     projectMode = project;
-    files.replaceChildren(...hits.map(row));
+    files.replaceChildren(...hits.map(file => row(file)));
+    staffDesk.render(hits);
     if (!hits.length) {
       const empty = document.createElement("p");
       empty.textContent = "No accessible files in this batch. Try fewer search terms or another batch.";
@@ -137,19 +145,21 @@ input.addEventListener("input", () => {
 });
 form.addEventListener("submit", event => {
   event.preventDefault();
-  search(input.value.trim(), 0);
+  search(input.value.trim(), 0, canProject && byId("exactProject").checked);
 });
 byId("examples").addEventListener("click", event => {
   if (!event.target.matches("button")) return;
   input.setCustomValidity("");
   input.value = event.target.textContent;
+  byId("exactProject").checked = false;
   form.requestSubmit();
 });
 previous.addEventListener("click", () => search(lastQuery, batch - 1, projectMode));
 next.addEventListener("click", () => search(lastQuery, batch + 1, projectMode));
 byId("reset").addEventListener("click", reset);
 document.addEventListener("keydown", event => {
-  if (event.key === "/" && event.target !== input && !event.ctrlKey && !event.altKey && !event.metaKey) {
+  if (event.key === "/" && event.target !== input && !document.querySelector("dialog[open]") &&
+      !event.ctrlKey && !event.altKey && !event.metaKey) {
     event.preventDefault();
     input.focus();
     input.select();
@@ -195,7 +205,7 @@ async function refreshHealth() {
     for (const event of activity) {
       const row = byId("activity").insertRow();
       for (const value of [localTime(event.at_time), event.account, event.access_role, event.action,
-          event.outcome, event.action === "search" || event.action === "project" ? event.returned : "—"])
+          event.outcome, ["search","project","alerts","nearby","export","preview"].includes(event.action) ? event.returned : "—"])
         row.insertCell().textContent = value;
     }
   } catch {
@@ -208,8 +218,9 @@ byId("refresh").addEventListener("click", refreshHealth);
 byId("operations").addEventListener("toggle", event => {
   if (event.target.open) refreshHealth();
 });
-getReport("session").then(session => {
+const sessionReady = getReport("session").then(session => {
   canProject = session.canProject;
   byId("role").textContent = session.role === "Reader" ? "Read only" : session.role;
   byId("operations").hidden = !session.canMonitor;
+  if (session.phase12) staffDesk.init();
 }).catch(() => notify("Cannot load your staff role. Check Windows sign-in or contact IT."));

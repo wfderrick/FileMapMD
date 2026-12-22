@@ -32,7 +32,7 @@ FORMATS = {
 MAX_UPLOAD = 4 * 1024**3
 PROPERTY_FIELDS = {"address": 300, "city": 120, "state": 80, "zip": 24, "parcel_id": 120,
                    "county": 120, "owner": 200, "notes": 4000, "subdivision": 200,
-                   "lot": 40, "block": 40, "section": 40}
+                   "lot": 40, "block": 40, "section": 40, "tax_map": 40, "grid": 40, "parcel_no": 40}
 DOC_FIELDS = {"title": 300, "project_number": 120, "category": 80, "tags": 600,
               "notes": 4000, "doc_date": 10}
 
@@ -78,7 +78,7 @@ DOC_JOIN = """FROM documents d
 DOC_COLUMNS = """d.*, v.id AS version_id, v.filename, v.format, v.revision, v.size, v.storage,
     CASE WHEN v.storage='link' THEN v.location ELSE '' END AS source_path,
     p.address, p.city, p.state, p.zip, p.parcel_id, p.county, p.owner,
-    p.subdivision, p.lot, p.block, p.section,
+    p.subdivision, p.lot, p.block, p.section, p.tax_map, p.grid, p.parcel_no,
     sf.source_id, src.name AS source_name, coalesce(sf.missing,0) AS missing"""
 VERSION_COLUMNS = "id, document_id, filename, format, revision, size, storage, sha256, added_at"
 
@@ -167,6 +167,13 @@ def search_filter(conn, query, *, documents=False):
     return "(" + " OR ".join(conditions) + ")", args
 
 
+def batches(values, size=400):
+    """Yield fixed-size slices for bounded SQL IN clauses."""
+    items = list(values)
+    for offset in range(0, len(items), size):
+        yield items[offset:offset + size]
+
+
 def positive(value, name):
     if not re.fullmatch(r"[1-9]\d{0,17}", str(value)):
         raise AppError(f"Invalid {name}.")
@@ -197,7 +204,9 @@ def full_schema():
     import pdf_index
     import cad_tools
     import workflows
-    return SCHEMA + indexer.SCHEMA + matching.SCHEMA + organization.SCHEMA + health.SCHEMA + pdf_index.SCHEMA + cad_tools.SCHEMA + workflows.SCHEMA
+    import prior_work
+    import property_coordinates
+    return SCHEMA + indexer.SCHEMA + matching.SCHEMA + organization.SCHEMA + health.SCHEMA + pdf_index.SCHEMA + cad_tools.SCHEMA + workflows.SCHEMA + property_coordinates.SCHEMA + prior_work.SCHEMA
 
 
 def open_library(data_dir):
@@ -300,11 +309,20 @@ class Library:
                          (*fields.values(), updated, prop_id))
             conn.execute("DELETE FROM property_search WHERE rowid=?", (prop_id,))
         else:
-            prop_id = conn.execute("""INSERT INTO properties
-                (address,city,state,zip,parcel_id,county,owner,notes,subdivision,lot,block,section,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (*fields.values(), updated)).lastrowid
+            cols = ", ".join(fields)
+            marks = ", ".join("?" for _ in fields)
+            prop_id = conn.execute(f"""INSERT INTO properties ({cols}, updated_at)
+                VALUES ({marks}, ?)""", (*fields.values(), updated)).lastrowid
+        if not old or any(fields[key] != old[key] for key in ("state", "county", "parcel_id")):
+            from property_coordinates import update_one
+            update_one(self, conn, prop_id, fields)
         from organization import location_text
-        text = " ".join([*fields.values(), compact(fields["parcel_id"]), location_text(fields)])
+        extra_labels = " ".join(
+            f"{label} {fields[key]}"
+            for key, label in (("tax_map", "tax map"), ("grid", "grid"), ("parcel_no", "parcel"))
+            if fields[key]
+        )
+        text = " ".join([*fields.values(), compact(fields["parcel_id"]), location_text(fields), extra_labels])
         conn.execute("INSERT INTO property_search(rowid,body) VALUES (?,?)", (prop_id, text))
         # The document index includes the property's fields for mixed queries.
         for row in conn.execute("SELECT id FROM documents WHERE property_id=?", (prop_id,)):

@@ -40,7 +40,8 @@ def readiness(db, embedded):
         if postgres:
             views = all(conn.raw.execute(
                 "SELECT to_regclass(%s) IS NOT NULL", (db.schema + "." + name,)).fetchone()[0]
-                for name in ("staff_search", "staff_activity", "staff_health", "portal_audit"))
+                for name in ("staff_search", "staff_activity", "staff_health", "portal_audit",
+                             "staff_aliases", "staff_links", "portal_preferences"))
     def recent(name, seconds, states):
         row = records.get(name)
         if not row or row["state"] not in states:

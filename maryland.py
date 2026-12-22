@@ -8,6 +8,7 @@ import sqlite3
 import struct
 import threading
 import time
+import zlib
 from urllib.error import HTTPError
 from pathlib import Path
 from urllib.parse import urlencode
@@ -27,8 +28,13 @@ FIELDS = (ACCOUNT, *KEYS, *ADDRESS,
           "c_a_m_a_system_data_land_unit_of_measure_mdp_field_luom_sdat_field_243",
           "mdp_latitude_mdp_field_digycord_converted_to_wgs84",
           "mdp_longitude_mdp_field_digxcord_converted_to_wgs84",
-          *(f"legal_description_line_{i}_mdp_field_legal{i}_sdat_field_{16+i}" for i in (1, 2, 3)))
+          *(f"legal_description_line_{i}_mdp_field_legal{i}_sdat_field_{16+i}" for i in (1, 2, 3)),
+          "map_mdp_field_map_sdat_field_42",
+          "grid_mdp_field_grid_sdat_field_43",
+          "parcel_mdp_field_parcel_sdat_field_44")
 META_URL = "https://opendata.maryland.gov/api/views/ed4q-f8tm.json"
+PARCEL_URL = "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query"
+POLYGON_BATCH = 1000
 COUNTIES = {
     "calvert": {
         "code": "05", "jurscode": "CALV", "name": "Calvert County", "short": "Calvert",
@@ -64,6 +70,10 @@ BATCH = 2500
 _NOISE_SUBDIV = {
     "IMPS", "IMPROVEMENTS", "VACANT", "LAND", "LOT", "PROP", "PROPERTY", "POWER LINE",
     "NO ID", "UNKNOWN", "FICTIONAL SAMPLE", "SYNTHETIC TEST", "NONE", "N/A", "DEED",
+    "WATERFRONT", "RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL",
+    "FARM", "MARSH", "TIMBER", "WOODED", "CONDO", "CONDOMINIUM", "ROW", "ACCESS",
+    "EASEMENT", "CEMETERY", "CHURCH", "SCHOOL", "COUNTY", "STATE", "TOWN", "CITY",
+    "SOLOMONS ISLAND", "CHESAPEAKE BAY", "PATUXENT RIVER",
 }
 _ROAD_SUFFIX = re.compile(
     r"\b(?:RD|ROAD|ST|STREET|AVE|AVENUE|LN|LANE|DR|DRIVE|CT|COURT|WAY|BLVD|PKWY|HWY|RT|RTE|PL|PLACE|CIR|CIRCLE|TRL|TRAIL|PT|POINT)\b\.?$",
@@ -97,7 +107,8 @@ def parse_legal_details(record):
 
     has_clue = bool(_PLAT_CLUE.search(cleaned) or record.get("lot") or record.get("section") or record.get("plat"))
     segments = [seg.strip(" .") for seg in cleaned.split("·") if seg.strip(" .")]
-    # Prefer the last non-address, non-area, non-city segment when there's a plat/lot/estate clue.
+    has_area_seg = any(_AREA_TOKEN.match(seg) for seg in segments)
+    # Prefer the last non-address, non-area, non-city segment when there's a plat/lot/estate/area clue.
     for seg in reversed(segments):
         upper = seg.upper()
         if upper in _NOISE_SUBDIV or (city and upper == city):
@@ -111,7 +122,9 @@ def parse_legal_details(record):
         # Skip pure "LT 5 SEC 8" / "PARCEL 499R" segments
         if re.fullmatch(r"(?:[NSEW]\s+1/2\s+)?(?:LT|LOT|BLK|BLOCK|SEC|SECTION|PLAT|PARCEL|PT|PART)[\sA-Z0-9./&-]*", seg, re.I):
             continue
-        if not has_clue and not re.search(r"\b(?:EST|ESTATES|SUBD|HEIGHTS|WOODS|SHORES|COVE|LANDING|VILLAGE|RANCH|CREEK|ACRES|FARMS?|MANOR|TERRACE|HILLS?|COMMONS|HARBOR)\b", seg, re.I):
+        if not has_clue and not has_area_seg and not re.search(r"\b(?:EST|ESTATES|SUBD|HEIGHTS|WOODS|SHORES|COVE|LANDING|VILLAGE|RANCH|CREEK|ACRES|FARMS?|MANOR|TERRACE|HILLS?|COMMONS|HARBOR)\b", seg, re.I):
+            continue
+        if has_area_seg and not has_clue and any(ch.isdigit() for ch in seg):
             continue
         if not any(ch.isalpha() for ch in seg) or len(seg) < 3 or len(seg) > 80:
             continue
@@ -141,6 +154,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS parcel_rtree USING rtree(id, min_lon, max_lon
 CREATE TABLE IF NOT EXISTS map_cache (
     key TEXT PRIMARY KEY, total INTEGER NOT NULL, bounds TEXT NOT NULL, coords BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS polygon_info (total INTEGER NOT NULL, refreshed TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS polygons (
+    account TEXT PRIMARY KEY,
+    min_lon REAL NOT NULL, max_lon REAL NOT NULL,
+    min_lat REAL NOT NULL, max_lat REAL NOT NULL,
+    geom BLOB NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS polygon_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 """
 _EXTRA_ACCOUNT_COLS = (
     ("lat", "REAL"),
@@ -236,6 +257,12 @@ def ensure_spatial_index(path) -> bool:
         conn.execute("CREATE INDEX IF NOT EXISTS by_subdivision ON accounts(subdivision_name)")
         conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS parcel_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)")
         conn.execute("CREATE TABLE IF NOT EXISTS map_cache (key TEXT PRIMARY KEY, total INTEGER NOT NULL, bounds TEXT NOT NULL, coords BLOB NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS polygon_info (total INTEGER NOT NULL, refreshed TEXT NOT NULL)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS polygons (
+            account TEXT PRIMARY KEY, min_lon REAL NOT NULL, max_lon REAL NOT NULL,
+            min_lat REAL NOT NULL, max_lat REAL NOT NULL, geom BLOB NOT NULL
+        )""")
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS polygon_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)")
         if not has_all_cols:
             updates = []
             for rowid, blob in conn.execute("SELECT rowid, record FROM accounts"):
@@ -259,14 +286,13 @@ def ensure_spatial_index(path) -> bool:
         return True
 
 
-def _read(params=None):
-    url = META_URL if params is None else URL + "?" + urlencode(params)
+def _read_url(url, *, limit=16 * 1024**2, timeout=60, label="Maryland Open Data"):
     req = Request(url, headers={"User-Agent": "Sitefile/1.0 (local civil engineering catalog)", "Accept": "application/json"})
     last_error = ""
     for attempt in range(4):
         try:
-            with open_portal(req, timeout=60) as response:
-                return json.loads(response.read(16 * 1024**2))
+            with open_portal(req, timeout=timeout) as response:
+                return json.loads(response.read(limit))
         except HTTPError as exc:
             last_error = f"HTTP {exc.code}"
             if exc.code not in (403, 408, 429, 500, 502, 503, 504) or attempt == 3:
@@ -281,7 +307,12 @@ def _read(params=None):
                 break
             time.sleep(1.5 * (2 ** attempt))
     detail = f" ({last_error})" if last_error else ""
-    raise AppError(f"Maryland Open Data was unavailable or rate-limited{detail}. Retry in a moment.")
+    raise AppError(f"{label} was unavailable or rate-limited{detail}. Retry in a moment.")
+
+
+def _read(params=None):
+    url = META_URL if params is None else URL + "?" + urlencode(params)
+    return _read_url(url)
 
 
 def _source(county_code="05"):
@@ -323,7 +354,8 @@ def normalize(row, county_code="05"):
     if not isinstance(row, dict):
         raise AppError("Invalid Maryland record.")
     (key, county, district, number, address, city, postal, unit, subdivision, plat, section, block,
-     lot, area, measure, lat, lon, *legal) = [_value(row, f) for f in FIELDS]
+     lot, area, measure, lat, lon, legal1, legal2, legal3, tax_map, grid, parcel_no) = [_value(row, f) for f in FIELDS]
+    legal = (legal1, legal2, legal3)
     if county != county_code or not key.startswith(county_code) or not re.fullmatch(r"[0-9]{8,20}", key):
         raise AppError("Encountered a mismatched Maryland tax account.")
     if county_code == "05" and (key != county + district + number or not re.fullmatch(r"05[0-9]{8}", key) or len(district) != 2):
@@ -343,6 +375,7 @@ def normalize(row, county_code="05"):
         address=address, city=city, zip=postal, unit=unit,
         subdivision_code="" if subdivision == "0000" else subdivision,
         plat=plat, section=section, block=block, lot=lot,
+        tax_map=tax_map, grid=grid, parcel_no=parcel_no,
         area=area, measure=measure, acres=_acreage(area, measure),
         latitude=lat, longitude=lon, legal=" · ".join(filter(None, legal)),
     )
@@ -364,6 +397,9 @@ def _body(record):
     for field in ("subdivision_code", "plat", "lot", "block", "section"):
         if record[field]:
             terms.extend([field.replace("_", " "), record[field]])
+    for label, field in (("tax map", "tax_map"), ("map", "tax_map"), ("grid", "grid"), ("parcel", "parcel_no")):
+        if record.get(field):
+            terms.extend([label, record[field]])
     # Expand explicit labels for search only. Never infer a confirmed lot or subdivision.
     for name, pattern in (("lot", "LT|LOT"), ("block", "BLK|BLOCK"), ("section", "SEC|SECTION")):
         for value in re.findall(r"\b(?:" + pattern + r")\.?\s+([A-Z0-9]+)\b", record["legal"], re.I):
@@ -454,6 +490,106 @@ def sync(path, progress=lambda n, total: None, cancelled=lambda: False, sample=N
         conn.execute("INSERT INTO info VALUES(?,?,?)", (total, timestamp(), stamp))
         conn.commit()
         return _snapshot(conn)
+
+
+def _extract_poly_rings(geom):
+    gtype = geom.get("type")
+    coords = geom.get("coordinates")
+    if gtype == "Polygon" and coords and coords[0]:
+        return [[[round(float(pt[0]), 6), round(float(pt[1]), 6)] for pt in coords[0]]]
+    if gtype == "MultiPolygon" and coords:
+        return [[[round(float(pt[0]), 6), round(float(pt[1]), 6)] for pt in poly[0]] for poly in coords if poly and poly[0]]
+    return []
+
+
+def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelled=lambda: False):
+    """Download MD iMAP parcel boundary polygons into the county's local SQLite DB."""
+    if county_slug not in COUNTIES:
+        raise AppError("Unknown Maryland county.")
+    meta = COUNTIES[county_slug]
+    jur = meta["jurscode"]
+    where = f"JURSCODE='{jur}' AND ACCTID IS NOT NULL AND ACCTID<>'ROW' AND ACCTID<>'NO ID'"
+    count_url = PARCEL_URL + "?" + urlencode({"where": where, "returnCountOnly": "true", "f": "json"})
+    count_resp = _read_url(count_url, limit=2 * 1024**2, timeout=30, label="MD iMAP")
+    expected = int(count_resp.get("count") or 0)
+    if expected <= 0:
+        raise AppError(f"MD iMAP returned no parcel count for {meta['name']}.")
+    progress(0, expected)
+    merged = {}
+    offset = 0
+    fetched = 0
+    while True:
+        if cancelled():
+            raise AppError("Polygon download cancelled.")
+        query = urlencode({
+            "where": where,
+            "outFields": "ACCTID,JURSCODE",
+            "outSR": "4326",
+            "returnGeometry": "true",
+            "geometryPrecision": "6",
+            "resultOffset": str(offset),
+            "resultRecordCount": str(POLYGON_BATCH),
+            "f": "geojson",
+        })
+        payload = _read_url(PARCEL_URL + "?" + query, limit=24 * 1024**2, timeout=60, label="MD iMAP")
+        features = payload.get("features")
+        if not isinstance(features, list) or not features:
+            break
+        for feat in features:
+            props = feat.get("properties") or {}
+            acct = str(props.get("ACCTID") or "").strip()
+            if not acct or acct.upper() in ("ROW", "NO ID"):
+                continue
+            pan = normalize_county_account(county_slug, acct)
+            if not pan:
+                continue
+            rings = _extract_poly_rings(feat.get("geometry") or {})
+            if not rings:
+                continue
+            existing = merged.get(pan)
+            if existing is None:
+                merged[pan] = rings
+            else:
+                existing.extend(rings)
+        fetched += len(features)
+        progress(min(fetched, expected), expected)
+        if len(features) < POLYGON_BATCH:
+            break
+        offset += len(features)
+        time.sleep(0.1)
+    if cancelled():
+        raise AppError("Polygon download cancelled.")
+    if not merged:
+        raise AppError(f"MD iMAP returned no parcel polygons for {meta['name']}.")
+    rows = []
+    for pan, rings in merged.items():
+        xs = [pt[0] for ring in rings for pt in ring]
+        ys = [pt[1] for ring in rings for pt in ring]
+        if not xs or not ys:
+            continue
+        blob = zlib.compress(json.dumps(rings, separators=(",", ":")).encode("ascii"), level=6)
+        rows.append((pan, min(xs), max(xs), min(ys), max(ys), blob))
+    stamp = timestamp()
+    with closing(_connect(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("CREATE TABLE IF NOT EXISTS polygon_info (total INTEGER NOT NULL, refreshed TEXT NOT NULL)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS polygons (
+            account TEXT PRIMARY KEY, min_lon REAL NOT NULL, max_lon REAL NOT NULL,
+            min_lat REAL NOT NULL, max_lat REAL NOT NULL, geom BLOB NOT NULL
+        )""")
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS polygon_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)")
+        conn.execute("DELETE FROM polygons")
+        conn.execute("DELETE FROM polygon_rtree")
+        conn.executemany(
+            "INSERT INTO polygons(account,min_lon,max_lon,min_lat,max_lat,geom) VALUES(?,?,?,?,?,?)",
+            rows,
+        )
+        conn.execute("""INSERT INTO polygon_rtree(id,min_lon,max_lon,min_lat,max_lat)
+            SELECT rowid, min_lon, max_lon, min_lat, max_lat FROM polygons""")
+        conn.execute("DELETE FROM polygon_info")
+        conn.execute("INSERT INTO polygon_info(total,refreshed) VALUES(?,?)", (len(rows), stamp))
+        conn.commit()
+    return {"total": len(rows), "refreshed": stamp}
 
 
 _COUNTY_MATCHERS = {
@@ -559,7 +695,8 @@ def _fictional():
             (4, "", "16", "B", "3")):
         rows.append(dict(zip(FIELDS, ("0599" + f"{n:06}", "05", "99", f"{n:06}", street,
             "Sample Harbor", "00000", "", "1234", "82", section, block, lot, "54450", "S",
-            "", "", "HERON REACH", f"LT {lot} BLK {block} SEC {section}", "FICTIONAL SAMPLE"))))
+            "", "", "HERON REACH", f"LT {lot} BLK {block} SEC {section}", "FICTIONAL SAMPLE",
+            "0021", "0014", f"010{n}"))))
     return rows
 
 
@@ -576,16 +713,22 @@ class Directory:
         self.download_lock = download_lock or threading.Lock()
         self.stop = threading.Event()
         self.thread = None
-        self.job = dict(running=False, queued=False, loaded=0, expected=0, error="")
+        self.job = dict(running=False, queued=False, stage="", loaded=0, expected=0, error="")
         if demo and self.county_slug == "calvert":
             sync(self.path, sample=_fictional())
 
     def status(self):
-        snapshot = dict(total=0, refreshed="", source_stamp=0)
+        snapshot = dict(total=0, refreshed="", source_stamp=0, polygons_total=0, polygons_refreshed="")
         if self.path.exists():
             with closing(_connect(self.path)) as conn:
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='info'").fetchone():
-                    snapshot = _snapshot(conn)
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "info" in tables:
+                    snapshot.update(_snapshot(conn))
+                if "polygon_info" in tables:
+                    prow = conn.execute("SELECT total, refreshed FROM polygon_info LIMIT 1").fetchone()
+                    if prow:
+                        snapshot["polygons_total"] = int(prow[0] or 0)
+                        snapshot["polygons_refreshed"] = prow[1] or ""
         with self.lock:
             return {**snapshot, **self.job}
 
@@ -596,8 +739,24 @@ class Directory:
             if self.job["running"]:
                 raise AppError(f"A {self.county_name} refresh is already running.", 409)
             self.stop.clear()
-            self.job.update(running=True, queued=self.download_lock.locked(), loaded=0, expected=0, error="")
-            self.thread = threading.Thread(target=self._run, name=f"{self.county_slug} directory", daemon=True)
+            self.job.update(running=True, queued=self.download_lock.locked(), stage="accounts",
+                            loaded=0, expected=0, error="")
+            self.thread = threading.Thread(target=self._run, args=(False,), name=f"{self.county_slug} directory", daemon=True)
+            self.thread.start()
+        return self.status()
+
+    def start_polygons(self):
+        if self.demo:
+            raise AppError("The sample directory uses fictional accounts only.", 403)
+        if not self.path.exists():
+            raise AppError(f"Download {self.county_name} property records first.", 409)
+        with self.lock:
+            if self.job["running"]:
+                raise AppError(f"A {self.county_name} download is already running.", 409)
+            self.stop.clear()
+            self.job.update(running=True, queued=self.download_lock.locked(), stage="polygons",
+                            loaded=0, expected=0, error="")
+            self.thread = threading.Thread(target=self._run, args=(True,), name=f"{self.county_slug} polygons", daemon=True)
             self.thread.start()
         return self.status()
 
@@ -605,7 +764,7 @@ class Directory:
         with self.lock:
             self.job.update(loaded=loaded, expected=total, queued=False)
 
-    def _run(self):
+    def _run(self, polygons_only=False):
         error = ""
         acquired = False
         try:
@@ -618,10 +777,25 @@ class Directory:
                     self.job["queued"] = True
             if self.stop.is_set():
                 error = "Refresh cancelled."
+            elif polygons_only:
+                with self.lock:
+                    self.job.update(queued=False, stage="polygons", loaded=0, expected=0)
+                sync_polygons(self.path, self.county_slug, self._progress, self.stop.is_set)
             else:
                 with self.lock:
-                    self.job["queued"] = False
+                    self.job.update(queued=False, stage="accounts", loaded=0, expected=0)
                 sync(self.path, self._progress, self.stop.is_set, county_code=self.county_code)
+                if not self.demo:
+                    from property_coordinates import refresh
+                    refresh(self.db, self.county_slug)
+                    if not self.stop.is_set():
+                        with self.lock:
+                            self.job.update(stage="polygons", loaded=0, expected=0)
+                        try:
+                            sync_polygons(self.path, self.county_slug, self._progress, self.stop.is_set)
+                        except AppError as exc:
+                            # Keep downloaded property records even if polygon download fails.
+                            error = f"Property data saved; lot lines failed: {exc}"
         except AppError as exc:
             error = str(exc)
         except Exception as exc:
@@ -630,7 +804,7 @@ class Directory:
             if acquired:
                 self.download_lock.release()
             with self.lock:
-                self.job.update(running=False, queued=False, error=error)
+                self.job.update(running=False, queued=False, stage="", error=error)
 
     def close(self):
         self.stop.set()
@@ -691,6 +865,9 @@ class Directory:
         fields["lot"] = fields["lot"] or parsed["parsed_lot"]
         fields["block"] = fields["block"] or parsed["parsed_block"]
         fields["section"] = fields["section"] or parsed["parsed_section"]
+        fields["tax_map"] = clean(str(meta.get("tax_map", "") or record.get("tax_map", "")), 40)
+        fields["grid"] = clean(str(meta.get("grid", "") or record.get("grid", "")), 40)
+        fields["parcel_no"] = clean(str(meta.get("parcel_no", "") or record.get("parcel_no", "")), 40)
         fields["subdivision"] = meta.get("subdivision", "") or record.get("subdivision_name") or parsed["subdivision_name"]
         fields["notes"] = ("Fictional sample." if self.demo else
                            "Maryland Open Data ed4q-f8tm. Imported " + stamp[:10] + ".")

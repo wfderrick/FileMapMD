@@ -2,6 +2,20 @@
 // Phase 10: Saved searches, watchlists/alerts, subdivision aliases, and safe CSV export.
 
 let savedSearchCache = [];
+let savedSearchAt = 0;
+
+function invalidateSavedSearches() {
+  savedSearchAt = 0;
+}
+
+async function fetchSavedSearches(force = false) {
+  const now = Date.now();
+  if (!force && savedSearchAt && now - savedSearchAt < 5000) return savedSearchCache;
+  const res = await request("saved-searches");
+  savedSearchCache = res.items || [];
+  savedSearchAt = now;
+  return savedSearchCache;
+}
 
 async function loadSavedSearchBar(target, scope) {
   if (!target || !["documents", "properties"].includes(scope)) {
@@ -9,9 +23,8 @@ async function loadSavedSearchBar(target, scope) {
     return;
   }
   try {
-    const res = await request("saved-searches");
+    await fetchSavedSearches();
     if (scope !== section) return;
-    savedSearchCache = res.items || [];
   } catch {
     target.hidden = true;
     return;
@@ -82,6 +95,7 @@ function openSaveSearchDialog() {
     input("Search name", "name", {}, "e.g. Active Solomons permits", 120) +
     `<label class="check"><input type="checkbox" name="pinned" checked>Pin to top bar</label>`,
     "Save search", async data => {
+      invalidateSavedSearches();
       await request("saved-searches", {
         name: data.name, scope, query: q, filters: f, pinned: !!data.pinned,
       });
@@ -123,7 +137,7 @@ async function workflowsPage(page) {
   body.innerHTML = `<p class="scanCaption">Loading workflows…</p>`;
   try {
     const [saved, watches, aliases, sources] = await Promise.all([
-      request("saved-searches"),
+      fetchSavedSearches(),
       request("watchlists"),
       request("subdivision-aliases"),
       request("sources"),
@@ -263,8 +277,8 @@ async function workflowsPage(page) {
         if (btn.dataset.watchDetails) return showWatchFiles(btn.dataset.watchDetails);
         if (btn.dataset.watchAck) { await request(`watchlists/${btn.dataset.watchAck}/ack`, {}); return workflowsPage(page); }
         if (btn.dataset.watchDel) { await request(`watchlists/${btn.dataset.watchDel}/delete`, {}); return workflowsPage(page); }
-        if (btn.dataset.savedPin) { await request(`saved-searches/${btn.dataset.savedPin}/pin`, {}); return workflowsPage(page); }
-        if (btn.dataset.savedDel) { await request(`saved-searches/${btn.dataset.savedDel}/delete`, {}); return workflowsPage(page); }
+        if (btn.dataset.savedPin) { invalidateSavedSearches(); await request(`saved-searches/${btn.dataset.savedPin}/pin`, {}); return workflowsPage(page); }
+        if (btn.dataset.savedDel) { invalidateSavedSearches(); await request(`saved-searches/${btn.dataset.savedDel}/delete`, {}); return workflowsPage(page); }
         if (btn.dataset.aliasDel) { await request(`subdivision-aliases/${btn.dataset.aliasDel}/delete`, {}); return workflowsPage(page); }
       } catch (err) { toast(err.message); }
     };

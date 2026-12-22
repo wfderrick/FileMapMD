@@ -83,6 +83,7 @@ function propertyOverview(p) {
   return `<section class="propDetails propertyHub">
     <div class="cardTop"><a class="text" href="#properties">${icon("left")}All properties</a>
       <div class="buttons">
+        <button type="button" class="secondary" data-prior-property="${p.id}">${icon("folder")}Prior work near this lot</button>
         <a class="secondary" href="${apiBase}export/property/${p.id}.csv" download>${icon("download")}CSV</a>
         <button type="button" class="secondary" data-watch-prop>${icon("star")}Watch</button>
         <button class="secondary" data-editprop>${icon("edit")}Edit property</button>
@@ -90,6 +91,7 @@ function propertyOverview(p) {
     <div class="propertyOverview">
       <div><h2>${esc(lotLabel(p)||p.address||"Parcel "+p.parcel_id)}</h2>
         ${pairs([["Location",[place(p),p.zip].filter(Boolean).join(" ")],["Parcel ID",p.parcel_id],
+        ["Tax map",p.tax_map],["Grid",p.grid],["Parcel",p.parcel_no],
         ["County",p.county],["Owner / client",p.owner],["Library ID",String(p.id)],["Notes",p.notes]])}
       </div><div id="propertyStats"></div>
     </div>

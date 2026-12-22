@@ -66,6 +66,7 @@ function showCounty(p,status) {
       <p>${esc([place(p),p.zip].filter(Boolean).join(" "))}</p></div></div>
     <h3>Calvert County · Maryland</h3>
     ${pairs([["Tax account",p.parcel_id],["Full account","05-"+p.parcel_id],
+      ["Tax map",p.tax_map||"—"],["Grid",p.grid||"—"],["Parcel",p.parcel_no||"—"],
       ["Lot",p.lot||"—"],["Block",p.block||"—"],["Section",p.section||"—"],
       ["Plat number",p.plat||"—"],["Subdivision",p.subdivision_name||p.subdivision_code||"—"],
       ["Land area",p.acres?p.acres+" acres":"—"],

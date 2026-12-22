@@ -62,8 +62,57 @@ if (Environment.GetEnvironmentVariable("SITEFILE_DRILL_CONNECTION") is { Length:
         }
         Expect(count == 1, "Expected one visible candidate");
     }
+    var anchor = await Search.ById(db, 10, default) ?? throw new Exception("Expected drill file");
+    Expect(anchor.Project == "CE-107" && !anchor.Issued && anchor.Links == null, "Version metadata");
+    Expect((await Search.Links(db, 10, default)).Count == 0, "Unexpected linked documents");
+    // Verify both spatial query shapes even in a drill without county coordinates.
+    var unlocated = anchor with { PropertyId = "99", Lat = null, Lon = null };
+    Expect((await Search.Nearby(db, unlocated, 1000, 0, default)).Count == 0, "Unlocated property");
+    var located = unlocated with { Lat = 38.5, Lon = -76.5 };
+    Expect((await Search.Nearby(db, located, 1000, 0, default)).Count == 0, "Located property");
+    var a = "test-owner-" + Guid.NewGuid();
+    var b = "test-other-" + Guid.NewGuid();
+    var watchId = await Preferences.Run(db, a, engineer, async store =>
+    {
+        Expect(await store.Save("watch", "Drawings", "CE-107", true, default), "Watch creation");
+        Expect(!await store.Save("watch", "Drawings", "CE-107", true, default), "Watch duplicate");
+        Expect(await store.Save("saved", "Lot", "parcel10000001", false, default), "Saved query");
+        return (await store.List(default)).Single(p => p.Kind == "watch").Id;
+    }, default);
+    await Preferences.Run(db, b, engineer, async store =>
+    {
+        Expect((await store.List(default)).Count == 0, "Another SID cannot list preferences");
+        Expect(await store.GetWatch(watchId, default) == null, "Another SID cannot read alerts");
+        Expect(!await store.Acknowledge(watchId, DateTime.UtcNow, default), "Another SID cannot acknowledge");
+        Expect(!await store.Delete(watchId, default), "Another SID cannot delete");
+        return true;
+    }, default);
+    await Preferences.Run(db, a, reader, async store =>
+    {
+        Expect((await store.List(default)).Single().Kind == "saved", "Demotion hides project watch");
+        Expect(await store.GetWatch(watchId, default) == null, "Project alert requires engineer role");
+        Expect(!await store.Save("watch", "Project", "CE-107", true, default), "Project role enforced");
+        return true;
+    }, default);
+    await using (var noIdentity = db.CreateCommand("SELECT count(*) FROM sitefile.portal_preferences"))
+        Expect((long)(await noIdentity.ExecuteScalarAsync())! == 0, "No preferences without a bound SID");
+    var watch = await Preferences.Run(db, a, engineer, store => store.GetWatch(watchId, default), default)
+                ?? throw new Exception("Owner watch unavailable");
+    await foreach (var _ in Search.Find(db, Search.Terms("parcel10000001"), 0, default, false,
+                                        "parcel10000001", watch.SeenAt, watch.Now))
+        throw new Exception("Pre-watch documents should not be unread");
+    await Preferences.Run(db, a, engineer, async store =>
+    {
+        Expect(await store.Acknowledge(watchId, watch.Now, default), "Owner acknowledgment");
+        Expect((await store.GetWatch(watchId, default))!.SeenAt == watch.Now, "Acknowledgment cutoff");
+        foreach (var item in await store.List(default))
+            Expect(await store.Delete(item.Id, default), "Owner deletion");
+        return true;
+    }, default);
+    Console.WriteLine("Passed per-SID preferences, role changes and watch cutoff checks.");
     foreach (var sql in new[] {"SELECT * FROM sitefile.versions LIMIT 1",
                                "UPDATE sitefile.documents SET title='blocked' WHERE false",
+                               "UPDATE sitefile.portal_preferences SET owner_sid='other' WHERE false",
                                "DELETE FROM sitefile.portal_audit WHERE false"})
     {
         try

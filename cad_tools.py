@@ -186,7 +186,7 @@ def invalidate_missing(db, conn, missing):
         db._index(conn, row[0])
 
 
-def _resolve(conn, row, refs):
+def resolve(conn, row, refs):
     # Compare strings against approved catalog paths. Never stat or open a path from a drawing.
     keys = {}
     for ref in refs:
@@ -229,7 +229,7 @@ def detail(db, doc):
                              (doc, row["id"])).fetchone()
         report = json.loads(found["report"]) if found else None
         if report:
-            _resolve(conn, row, report["references"])
+            resolve(conn, row, report["references"])
             report["checked_at"] = found["checked_at"]
     related = []
     groups = health.relationships(db, {"kind": "revision", "document_id": doc})["items"]

@@ -1,6 +1,6 @@
 "use strict";
 // Operator-only controls. Shared icons, dialogs, and HTTP helpers live in app.js.
-let sourceTimer, sourceRequest=0, reviewPage=1, currentSources=[], reviewFilter={confidence:"",source_id:"",q:""};
+let sourceTimer, sourceRequest=0, reviewPage=1, currentSources=[], sourcesFetchedAt=0, reviewFilter={confidence:"",source_id:"",q:""};
 const scanDate = iso => iso ? new Date(iso).toLocaleString(undefined,
   {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "—";
 const statusText = {queued:"Queued",running:"Scanning",idle:"Scan complete",paused:"Paused",
@@ -25,7 +25,7 @@ function sourceForm(source) {
       if(!editing) data.token=source.token;
       await request(editing?"sources/"+source.id+"/settings":"sources",data);
       toast(editing?"Settings saved":"Source connected");
-      if(location.hash==="#sources") await loadSources();
+      if(location.hash==="#sources") await loadSources(true);
       else location.hash="#sources";
     });
   bindRecognition(el);
@@ -96,14 +96,27 @@ function reviewRow(row) {
     '<button class="primary" data-decision="accept">'+icon("check")+'Assign</button></div></article>';
 }
 
-async function loadSources() {
+async function fetchSourcesCached(force=false) {
+  const now=Date.now();
+  if(!force && sourcesFetchedAt && now-sourcesFetchedAt<5000) {
+    return {items:currentSources, backend:window._sitefileBackend||"sqlite", embedded:window._sitefileEmbedded??true};
+  }
+  const status=await request("sources");
+  currentSources=status.items;
+  sourcesFetchedAt=now;
+  window._sitefileBackend=status.backend;
+  window._sitefileEmbedded=status.embedded;
+  return status;
+}
+
+async function loadSources(force=false) {
   if(location.hash==="#server")return deploymentPage();
   if(["#pilot","#pdf","#workflows"].includes(location.hash)||healthRoutes.includes(location.hash))return;
   clearTimeout(sourceTimer);
   const key=++sourceRequest, review=location.hash==="#review", target=$("#sourceBody");
   try {
     const [status, queue] = await Promise.all([
-      request("sources"), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):""))
+      fetchSourcesCached(force), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):""))
     ]);
     if(section!=="sources"||key!==sourceRequest||!target.isConnected)return;
     currentSources=status.items;
@@ -179,18 +192,18 @@ async function sourcesPage() {
     if("doc" in data)return;
     if(data.bulk)return reviewBatch(data.bulk);
     if("choose" in data)return chooseSource();
-    if("refresh" in data)return loadSources();
+    if("refresh" in data)return loadSources(true);
     if("reviewPage" in data){reviewPage+=Number(data.reviewPage);return loadSources();}
     if(data.command){
       const source=currentSources.find(s=>s.id===Number(btn.closest("[data-id]").dataset.id));
       if(data.command==="edit")return sourceForm(source);
       if(data.command==="disable"){
         return formDialog("Disable source","<p>Stop scanning "+esc(source.name)+" and hide it from staff search. The operator catalog keeps the existing records.</p>","Disable",async()=>{
-          await request("sources/"+source.id+"/disable",{});await loadSources();
+          await request("sources/"+source.id+"/disable",{});sourcesFetchedAt=0;await loadSources(true);
         });
       }
       btn.disabled=true;
-      try {await request("sources/"+source.id+"/"+data.command,{});await loadSources();}
+      try {await request("sources/"+source.id+"/"+data.command,{});sourcesFetchedAt=0;await loadSources(true);}
       catch(err){toast(err.message);}finally{btn.disabled=false;}
     }
     if(data.decision){

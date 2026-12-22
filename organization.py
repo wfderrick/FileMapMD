@@ -8,7 +8,7 @@ from recognition import recognize
 # Applied to old and new catalogs in the schema transaction.
 ADDITIONS = {
     "subdivision_aliases": ("county_slug",),
-    "properties": ("subdivision", "lot", "block", "section"),
+    "properties": ("subdivision", "lot", "block", "section", "tax_map", "grid", "parcel_no"),
     "sources": ("layout", "project_prefix", "aliases"),
 }
 SCHEMA = """
@@ -30,7 +30,7 @@ MANUAL = {"project_number": 1, "category": 2, "revision": 4}
 
 def location_text(fields):
     return " ".join(key.capitalize() + " " + fields[key]
-                    for key in ADDITIONS["properties"] if fields[key])
+                    for key in ("subdivision", "lot", "block", "section") if fields[key])
 
 
 def inspect_path(filename, path=None, relative=None, rules=None):

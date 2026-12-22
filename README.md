@@ -6,9 +6,20 @@ Sitefile catalogs engineering files across project folders and Windows network s
 
 **Upgrading a library?** Back up first and stop older workers. Starting this version upgrades the schema. For legacy records run `python -B worker.py enrich` with the library's settings, then rescan registered sources to refresh suggestions. See [the upgrade guide](ORGANIZATION.md#upgrade-an-existing-library).
 
+## Phase 12 · Prior work near this lot
+
+Open a property, an assigned document or a parcel on the map and choose **Prior work near this lot**. For a quick walkthrough, use [sample property 1](http://127.0.0.1:8765/demo/#property/1) after starting the operator app. Review the job on **This lot**, then switch to **Nearby** and adjust the radius. The project list keeps the two locations separate.
+
+- **Expected files** shows what's on file for each job. Edit the checklist to fit the contract. A single confirmed issue opens directly from the checklist. When several issued files could apply, review the set.
+- **Confirm issue** records a decision about the exact catalog revision. Check the original issue record first. A new revision, a detected change to a linked file or a change to its filing details requires another review.
+- **File relationships** pairs a drawing with its PDF or links separate revisions. Open the originals to verify suggestions before confirming them. CAD reference checks use the existing drawing inspection report.
+- **Staff** can save searches and watch for changes under their Windows account. The permission-filtered result map, metadata details and CSV export use the current batch. Engineers and administrators can also explore nearby work from a readable file. See the [staff guide](staff/README.md).
+
+**Upgrade** the operator and worker together. First launch builds a property and project index and associates available county points with property records. For IIS, apply the updated staff SQL scripts in order before publishing the new portal. Use the [Phase 12 walkthrough and pilot checks](PHASE12.md) and [deployment instructions](DEPLOYMENT.md).
+
 ## Phase 11 · Map and search reliability
 
-These features are in the private operator console. The Windows staff site is unchanged. Back up the catalog, stop the operator and worker, then start the updated operator before restarting the matching worker version. The first launch adds tables, an alias column and indexes. Allow time for index creation on a large library. Refresh any open browser tabs.
+These Phase 11 controls are in the private operator console. Back up the catalog, stop the operator and worker, then start the updated operator before restarting the matching worker version. The first launch adds tables, an alias column and indexes. Allow time for index creation on a large library. Refresh any open browser tabs.
 
 - **Find the right parcel.** Under **Properties → Property map → Layers & Counties**, select downloaded counties. Results, bookmarks, lot outlines, nearby work and company property links carry both county and account. Old links containing only a local account open Calvert. A file containing only a local tax number needs county verification in Match review. The map narrows the property list to the visible area before reading document history.
 - **Check the date.** Blue indicates a confirmed active project or an issue date within 90 days (10 in the demo). Scanning, editing or extracting text from an undated file does not make it recent. Under **Sources → Workflows**, watch a project number and choose **Active project**, **Closed project** or **Use issue dates**. This applies across the catalog and survives removal of the watch. Choose **Use issue dates** to reset it. Review issues and pending matches take precedence over activity.
@@ -145,6 +156,7 @@ The Python operator console listens only on this machine. It has no user account
 Run `python -B -m unittest discover -v` from the repository root. Tests create disposable folders and HTTP servers. Folder-picker tests simulate the Windows selection.
 
 - `cad_tools.py` connects drawing inspection, reference status and workstation launching to the library. The optional .NET components live in `cad/Reader` and `cad/Palette`.
+- `prior_work.py` groups assigned work, reviews file relationships and tracks confirmed issues. `property_coordinates.py` indexes matching county coordinates for the staff portal.
 - `parcel_map.py` builds the cached offline spatial index, status classifications, and Haversine neighboring-property search for the interactive map (`static/map.js`, `static/map.css`).
 - `maryland.py` maintains a separate searchable county snapshot and relates it to company records by tax account.
 - `pdf_index.py` manages the content queue. `pdf_task.py` runs `pdf_extract.py` and `ocr_engine.py` in a separate process. Run `.pdf-venv\Scripts\python.exe -B -m unittest discover -v` to include the optional PDF tests.

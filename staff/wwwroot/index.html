@@ -8,6 +8,7 @@
   <link rel="icon" href="logo.svg">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="staff.css">
+  <script defer src="workspace.js"></script>
   <script defer src="staff.js"></script>
 </head>
 <body>
@@ -46,12 +47,27 @@
                  placeholder="Address, parcel ID, project number, or filename">
           <button class="primary" type="submit">Search</button>
         </form>
+        <label id="exact" hidden><input type="checkbox" id="exactProject"> Exact project number</label>
       </div>
     </section>
     <noscript>Enable JavaScript to search the project folders.</noscript>
+    <section id="desk" hidden aria-label="My searches and watches">
+      <div class="deskBar">
+        <button id="savedMenu" aria-expanded="false" aria-controls="mine">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>
+          Saved searches <span id="savedCount"></span>
+        </button>
+        <button id="watchMenu" aria-expanded="false" aria-controls="mine">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v3l2 4H3l2-4zM10 20q2 2 4 0"/></svg>
+          My watches <span id="watchCount"></span>
+        </button>
+        <small>Private to your Windows account</small>
+      </div>
+      <div id="mine" hidden></div>
+    </section>
     <section id="guide" aria-labelledby="guide-title">
       <h2 id="guide-title">Search shared folders</h2>
-      <p>Combine a street name, parcel ID, or project number with a file type. Try a search below, then add details to narrow it down.</p>
+      <p>Try a subdivision name, parcel ID or project number, then add a file type. Save a search to use it again or watch it for changes.</p>
       <div id="examples">
         <button class="secondary">Site plan</button>
         <button class="secondary">House location</button>
@@ -65,6 +81,13 @@
         <h2 id="heading" tabindex="-1"></h2>
         <button class="text" id="reset">Clear search</button>
       </div>
+      <div id="resultTools" hidden>
+        <button class="secondary" id="saveSearch">Save search</button>
+        <button class="secondary" id="watchSearch">Watch search</button>
+        <button class="secondary" id="showMap" aria-expanded="false" aria-controls="recordMap">Map this batch</button>
+        <button class="secondary" id="exportCsv">Export batch CSV</button>
+      </div>
+      <div id="recordMap" hidden></div>
       <div id="files"></div>
       <div class="paging">
         <button class="secondary" id="prev">Previous batch</button>

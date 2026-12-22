@@ -54,3 +54,98 @@ code {grid-column:1/-1;color:#475e63;font-size:13px;padding:8px 12px;border-radi
 #operations table {width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}
 #operations th,#operations td {padding:10px;text-align:left;border-bottom:1px solid var(--line)}
 #operations th {position:sticky;top:0;background:var(--tint)}
+
+/* Staff workspace */
+#exact {display:flex;align-items:center;gap:7px;margin-top:13px;font-size:14px;font-weight:550;color:var(--dark)}
+#exact input {accent-color:var(--green);margin:0;width:16px;height:16px}
+#desk {margin:-8px 0 22px}
+.deskBar,.deskBar button,.trayHead,.savedRow,.fileActions,#resultTools,.reportHead,.fileFacts,.checklist {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.deskBar {gap:6px}
+.deskBar small {margin-left:auto}
+.deskBar button {color:var(--dark);font-weight:600;font-size:14px;min-height:40px;border-radius:8px;padding:4px 12px}
+.deskBar button:hover,.deskBar button[aria-expanded=true] {background:#e1f2ed}
+.deskBar svg {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.deskBar span {min-width:23px;background:#e1eae8;font-size:13px;border-radius:11px;padding:1px 5px}
+.deskBar span:empty {display:none}
+.deskBar button[aria-expanded=true] span {background:var(--green);color:white}
+#mine {border:1px solid var(--line);border-radius:12px;padding:0 20px;background:white;margin-top:8px}
+#mine>p {margin:15px 0}
+.trayHead,.savedRow,.reportHead {justify-content:space-between;overflow-wrap:anywhere;padding:14px 0}
+.trayHead {font-size:14px}
+.savedRow {border-top:1px solid var(--line)}
+.fileActions {gap:16px;justify-content:flex-end}
+.fileActions .secondary,#resultTools button {min-height:36px;padding:4px 12px}
+.fileActions .text {min-height:34px}
+.fileFacts {margin-top:5px}
+.fileFacts small {margin-top:0}
+.issued,.checklist span {color:var(--green);background:var(--tint);border-radius:6px;padding:3px 7px;font-size:12px;font-weight:600}
+#resultTools {margin:0 0 15px}
+#exportCsv {margin-left:auto}
+#recordMap {margin-bottom:16px}
+.pointPlot {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr);background:white;overflow:hidden;border:1px solid var(--line);border-radius:12px}
+.pointPlot svg {background:#edf5f3;width:100%;height:100%;min-height:180px}
+.pointPlot line {stroke:#dcebe6}
+.pointPlot path {stroke:#457567;stroke-width:1.6;fill:none}
+.pointPlot svg text {font-size:13px;fill:#325a4f;font-weight:600}
+.pointPlot g {cursor:pointer}
+.pointPlot g text {font-size:12px;fill:white}
+.pointPlot circle {stroke:white;stroke-width:1.6;fill:#107a64}
+.pointPlot .marked circle,.pointPlot g:hover circle {fill:#215fa0;stroke:#d0eafc;stroke-width:4}
+.pointList {padding:18px 14px}
+.pointActions:not(:empty) {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 8px 0}
+.pointActions .secondary {min-height:34px}
+#files article:focus {background:#f0faf6;outline:2px solid #56a994;outline-offset:-3px}
+.points {position:relative;display:flex;flex-direction:column;max-height:195px;overflow:auto;margin-top:12px;gap:4px}
+.place {font-size:14px;text-align:left;padding:8px 10px;border-radius:8px;overflow-wrap:anywhere;justify-content:start;align-items:flex-start;flex:none}
+.place:hover {background:var(--tint)}
+.place:focus-visible {outline-offset:-2px}
+.place b {flex:none;display:grid;place-items:center;border-radius:50%;background:var(--green);color:white;width:24px;height:24px;font-size:12px}
+.place[aria-pressed=true] {background:#eaf4ff}
+.place[aria-pressed=true] b {background:#215fa0}
+dialog.wideReport {width:min(1060px,94vw)}
+.modalHead {position:sticky;top:0;z-index:1}
+.reportBody {padding:18px 24px 24px;overflow-wrap:anywhere}
+.reportBody form {padding:0}
+.reportBody>h3 {font-size:18px;margin-bottom:8px}
+.reportBody code {display:block;margin:15px 0 12px}
+.related {border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+.related strong {display:block;margin-top:16px}
+.related code {margin:8px 0}
+.reportBody>article {padding-inline:0}
+.reportHead {padding-top:0;border-bottom:1px solid var(--line);margin-bottom:15px}
+.reportHead h3,.workGroup h3 {font-size:17px}
+.reportHead .secondary {cursor:pointer}
+.workGroup h3 {margin:22px 0 10px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.workGroup h4 {font-size:15px;font-weight:600;margin:18px 0 8px;color:var(--dark)}
+.job {border:1px solid var(--line);border-radius:11px;margin-top:10px;overflow:hidden}
+.job summary {background:#f5f9f8;padding:15px;cursor:pointer}
+.job article {padding:15px}
+.job summary:hover {background:#eff6f4}
+.job summary:focus-visible {outline-offset:-3px}
+.checklist {margin-top:8px;gap:5px}
+.checklist span:not(.issued) {background:#e8eeee;color:#52686d}
+.checklist .issued {background:#d9eee6}
+.coverageHint {margin:14px 0;font-size:13px}
+.reportFooter {padding-bottom:5px}
+@media(max-width:900px) {
+  .pointPlot {grid-template-columns:minmax(0,1fr)}
+  .pointPlot svg {height:auto;max-height:260px}
+  .points {max-height:155px}
+  .fileActions {gap:12px;justify-content:flex-start}
+  article:has(.fileActions) {grid-template-columns:minmax(0,1fr)}
+  article .fileActions {padding-left:65px}
+  article .fileActions .copy {order:-1}
+}
+@media(max-width:745px) {
+  #desk {margin:-4px 0 16px}
+  .deskBar button {padding-inline:6px;gap:6px;font-size:13px}
+  .deskBar small {margin:0 auto 0 6px;font-size:12px}
+  #mine {padding:0 14px}
+  .reportBody {padding:14px}
+  .fileActions,article .fileActions {padding:0;gap:10px}
+  #resultTools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  #resultTools button {padding-inline:7px;white-space:normal}
+  #exportCsv {margin:0}
+  .reportBody dl {grid-template-columns:minmax(0,1fr)}
+  .modalHead h2 {font-size:18px}
+}

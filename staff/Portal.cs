@@ -28,17 +28,24 @@ public record Session(string Account, PortalRole Role)
     public bool CanProject => Role is PortalRole.Engineer or PortalRole.Administrator;
     public bool CanMonitor => Role == PortalRole.Administrator;
 
-    public async Task Audit(NpgsqlDataSource db, string action, string outcome, int returned, CancellationToken stop)
+    internal const string AuditSql = """
+        INSERT INTO sitefile.portal_audit (account,access_role,action,outcome,returned)
+        VALUES ($1,$2,$3,$4,$5)
+        """;
+
+    internal void BindAudit(NpgsqlCommand command, string action, string outcome, int returned)
     {
-        await using var command = db.CreateCommand("""
-            INSERT INTO sitefile.portal_audit (account,access_role,action,outcome,returned)
-            VALUES ($1,$2,$3,$4,$5)
-            """);
         command.Parameters.AddWithValue(Account);
         command.Parameters.AddWithValue(Role.ToString());
         command.Parameters.AddWithValue(action);
         command.Parameters.AddWithValue(outcome);
         command.Parameters.AddWithValue(returned);
+    }
+
+    public async Task Audit(NpgsqlDataSource db, string action, string outcome, int returned, CancellationToken stop)
+    {
+        await using var command = db.CreateCommand(AuditSql);
+        BindAudit(command, action, outcome, returned);
         await command.ExecuteNonQueryAsync(stop);
     }
 

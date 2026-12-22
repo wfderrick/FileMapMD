@@ -31,6 +31,7 @@ const paths = {
   open:'<path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M14 3h7v7m0-7L10 14"/>',
   sample:'<path d="M3 17V7l9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10M8 4l9 5"/>',
   check:'<path d="m4 12 5 5L20 6"/>',
+  copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   closeup:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6m-11-14v6m-3-3h6"/>',
 };
 const icon = name => '<svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>';
@@ -138,6 +139,7 @@ async function refresh() {
     }
     const start=(data.page-1)*data.limit;
     $("#count").textContent=data.total ? (data.total>data.limit?(start+1)+"–"+(start+data.items.length)+" of ":"")+plural(data.total,propMode()?"property":"document") : "";
+    if(section==="properties"&&!demo)$("#count").innerHTML+=(data.total?" · ":"")+'<a class="text" href="#calvert">Calvert lookup &amp; missing coordinates</a>';
     $("#pager").innerHTML=data.total<=data.limit?"":'<button class="secondary" data-page="-1" '+(page===1?"disabled":"")+'>'+icon("left")+'Previous</button><button class="secondary" data-page="1" '+(page*data.limit>=data.total?"disabled":"")+'>Next'+icon("right")+'</button>';
   } catch(e) {if(current===requestId) renderError(e);}
 }
@@ -162,7 +164,7 @@ function noResults(filtered) {
   if(!filtered) {
     title=section==="starred"?"No starred documents":propMode()?"Add your first property":"No documents for this property";
     text=section==="starred"?"Select the star on a document to find it here.":propMode()?"Start with an address, parcel ID, or subdivision and lot.":"Add files to keep drawings and reports together.";
-    button=section==="starred"?'<a class="secondary" href="#documents">Browse documents</a>':
+    button=section==="starred"?'<a class="secondary" href="#documents">Browse all files</a>':
       '<button class="secondary" '+(propMode()?"data-create":"data-upload")+'>'+icon("plus")+(propMode()?"Add property":"Add files")+'</button>';
   }
   return '<div class="empty"><span class="tile">'+icon(filtered?"search":section==="starred"?"star":propMode()?"pin":"folder")+'</span><h2>'+title+'</h2><p>'+text+'</p>'+button+'</div>';
@@ -212,14 +214,14 @@ async function route() {
   if(typeof countyTimer!=="undefined")clearTimeout(countyTimer);
   if(typeof mapDestroy==="function")mapDestroy();
   const directory=location.hash.match(/^#calvert(?:\/(\d{2}-\d{6}))?$/);
-  const mapMatch=location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-\d{4,18}))?$/);
-  $("#propertyTabs").hidden=location.hash!=="#properties"&&!directory&&!mapMatch;
+  const mapMatch=(location.hash===""||location.hash==="#")?["","",""]:location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-\d{4,18}))?$/);
+  $("#propertyTabs").hidden=!directory;
   $("#countyStatus").hidden=!directory;
   $("#mapContainer").hidden=!mapMatch;
   $("#results").hidden=!!mapMatch;
   $("footer").hidden=!!mapMatch;
   $(".hero").hidden=!!mapMatch;
-  $$("#propertyTabs a").forEach(a=>a.hash===(mapMatch?"#map":directory?"#calvert":"#properties")?
+  $$("#propertyTabs a").forEach(a=>a.hash===(directory?"#calvert":"#properties")?
     a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
   const onSources = ["#sources","#review","#pilot","#pdf","#server","#workflows",...healthRoutes].includes(location.hash);
   $("#sourcesPage").hidden=!onSources;
@@ -249,14 +251,16 @@ async function route() {
   property=null;
   $("#property").innerHTML="";
   const cad=location.hash==="#cad";
-  $("#drawingTabs").hidden=section!=="documents"||(!cad&&!["","#documents"].includes(location.hash));
-  $$("#drawingTabs a").forEach(a=>a.hash===(cad?"#cad":"#documents")?
+  const showFileTabs=section==="starred"||(section==="documents"&&(cad||location.hash==="#documents"));
+  $("#drawingTabs").hidden=!showFileTabs;
+  $$("#drawingTabs a").forEach(a=>a.hash===(section==="starred"?"#starred":cad?"#cad":"#documents")?
     a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
   $("#format").parentElement.hidden=cad;
   $("#pdf_state").parentElement.hidden=cad;
   $("#unassigned").parentElement.hidden=!!match;
+  const navKey=mapMatch?"map":match||directory||section==="properties"?"properties":section==="starred"?"documents":section;
   $$("nav a").forEach(a=>{
-    const active=a.hash==="#"+(match||directory||mapMatch?"properties":section);
+    const active=a.hash==="#"+navKey;
     if(active) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");
   });
@@ -290,7 +294,7 @@ async function route() {
   }
   $("#search").placeholder=window.innerWidth<700?(propMode()?"Search properties":"Search files, PDF text, or parcels"):propMode()?"Search by address, subdivision, lot, parcel ID, or owner":match?"Search documents at this property":
     section==="starred"?"Search starred documents":"Search address, parcel ID, project number, filename, or PDF text";
-  $("#heading").textContent=propMode()?"Properties":section==="starred"?"Starred documents":"Document library";
+  $("#heading").textContent=propMode()?"Properties":section==="starred"?"Starred files":"Files";
   if(cad){
     $("#heading").textContent="Civil 3D drawings";
     $("#search").placeholder="Search drawings by project, address, layer or sheet";
@@ -390,6 +394,7 @@ function propertyForm(p={},after=null) {
     input("Street address","address",p,"1842 Willow Creek Ln",300)+'<div class="formgrid">'+
     input("City","city",p)+input("State / region","state",p,"",80)+input("ZIP / postal code","zip",p,"",24)+
     input("County","county",p)+input("Parcel ID","parcel_id",p)+input("Owner / client","owner",p,"",200)+
+    input("Tax map","tax_map",p,"0021",40)+input("Grid","grid",p,"0014",40)+input("Parcel","parcel_no",p,"0123",40)+
     input("Subdivision","subdivision",p,"Pine Ridge",200)+input("Lot","lot",p,"14",40)+
     input("Block","block",p,"B",40)+input("Section","section",p,"3",40)+'</div>'+
     notes(p),p.id?"Save changes":"Add property",async data=>{
@@ -554,6 +559,7 @@ function showDocument(d, hit) {
       d.format==="CAD"?'<p>Open the drawing in compatible CAD software. Keep its external references with it.</p>':"")+
     (d.format==="PDF"?'<section class="pdfDetail" aria-label="PDF text"><h3>PDF text</h3><p>Checking index…</p></section>':"")+
     '<h3>Property</h3><div class="cardProp">'+icon("pin")+propLink(d)+'</div>'+
+    (d.property_id?'<button class="text" data-prior-property="'+d.property_id+'">'+icon("folder")+'Prior work near this lot</button>':"")+
     pairs([["Parcel ID",d.parcel_id],["Owner / client",d.owner],["Subdivision & lot",lotLabel(d)]])+
     (d.detected?.category?'<details class="detected"><summary>Detected from name and path</summary>'+
       pairs([["Subdivision",d.detected.subdivision],["Lot",d.detected.lot],["Block",d.detected.block],
@@ -583,6 +589,7 @@ function help() {
   const linkHelp='<h3>Link a project folder</h3><p>In the local library, choose <b>Add files</b>, then <b>Link a folder</b>. Preview the files, optionally assign a property, and confirm. The repository also includes a <b>Link Folder.cmd</b> shortcut.</p>'+
     '<p>Linked files stay in their original folders. Keep the source drive connected and repeat the scan after files change. The folder tool always works with your local library.</p>';
   modal("Library help",'<div class="detail helpText">'+'<h3>Scan shared folders</h3><p>Open <b>Sources → Pilot</b> to measure two trial scans in a temporary catalog. Use <b>Sources</b> to register folders, set recognition rules, and schedule repeat scans. Open <b>Health</b> to check coverage, possible duplicates and revision groups. In <b>Match review</b>, assign files to suggested properties or dismiss a suggestion. Use a UNC path for shared Civil 3D projects.</p><h3>Search Calvert County</h3><p>Open <a href="#calvert" class="text">Calvert County directory</a> under Properties. Find public records by address, tax account or legal description and review them before adding to company properties.</p><h3>Find a document</h3><p>Search by address, parcel ID, project number, filename, owner, or notes. Combine words like <b>Willow site</b>. Press <kbd>/</kbd> to search. Use <a class="text" href="#pdf">Sources → PDF text</a> to index approved PDFs, including scanned pages. Search results show the matching page. Check OCR against the original before using a value. Under <a class="text" href="#cad">Civil 3D drawings</a>, inspect a DWG or DXF to preview its linework and search its text, layers and block attributes.</p>'+
+    '<h3>Prior work near this lot</h3><p>Open a property or select a parcel on the map, then choose <b>Prior work near this lot</b>. Compare projects on this property with nearby jobs. Open a project to review expected files, confirm issued revisions and link drawings to plan sets.</p>'+
     '<h3>Store a copy</h3><p>Choose <b>Add files</b> to upload one or more files. You can create a property as you go. Open a document to edit its details or add a revision. For CAD drawings with external references, link the project folder or upload a ZIP of the complete package.</p>'+
     linkHelp+'<h3>Local storage</h3><p>Back up the whole library data folder with the server stopped. Keep separate backups of linked originals.</p>'+
     '<a href="'+(demo?"/":"/demo/")+'" class="text">'+(demo?"Return to local library":"Explore sample library")+icon("right")+'</a></div>');
@@ -595,6 +602,7 @@ async function action(e) {
   try {
     if(a.page) {page+=+a.page;await refresh();$(section==="calvert"?"#propertyTabs":"#controls").scrollIntoView({block:"start"});}
     else if(a.view) {view=a.view;await refresh();}
+    else if(a.priorProperty) openPriorWork({property_id:a.priorProperty});
     else if(a.doc||a.row) showDocument(await request("documents/"+(a.doc||a.row)),a.hit||$("[data-hit]",el)?.dataset.hit);
     else if(a.star) {
       const starred=el.getAttribute("aria-pressed")!=="true";
@@ -643,7 +651,8 @@ function bind() {
   document.addEventListener("click",action);
   document.addEventListener("keydown",e=>{
     if(section!=="sources"&&e.key==="/"&&!$("dialog[open]")&&!e.target.matches("input,select,textarea")&&!e.ctrlKey&&!e.altKey&&!e.metaKey) {
-      e.preventDefault(); $("#search").focus();
+      e.preventDefault();
+      (section==="map"?$("#mapQuery"):$("#search"))?.focus();
     }
   });
   window.addEventListener("hashchange",route);

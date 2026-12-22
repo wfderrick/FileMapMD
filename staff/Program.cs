@@ -64,7 +64,7 @@ app.MapGet("/session", async (HttpContext ctx, NpgsqlDataSource db, Cancellation
 {
     var session = Visitor(ctx);
     await session.Audit(db, "session", "ok", 0, stop);
-    return Results.Json(new { role = session.Role.ToString(), session.CanProject, session.CanMonitor });
+    return Results.Json(new { role = session.Role.ToString(), session.CanProject, session.CanMonitor, phase12 = true });
 });
 app.MapGet("/operations", async (HttpContext ctx, NpgsqlDataSource db, CancellationToken stop) =>
 {
@@ -78,41 +78,11 @@ app.MapGet("/operations", async (HttpContext ctx, NpgsqlDataSource db, Cancellat
     await session.Audit(db, "health", "ok", 0, stop);
     return Results.Text(report, "application/json");
 });
-app.MapPost("/search", async (HttpContext ctx, NpgsqlDataSource db, CancellationToken stop) =>
+foreach (var route in new[] { "search", "preview", "nearby", "export", "preferences",
+                              "preferences/save", "preferences/delete", "alerts", "alerts/ack" })
 {
-    var session = Visitor(ctx);
-    SearchRequest? query = null;
-    if (ctx.Request.HasJsonContentType() && ctx.Request.ContentLength is >= 1 and <= 4096
-        && ctx.Request.Headers["X-Sitefile"] == "1")
-    {
-        try { query = await ctx.Request.ReadFromJsonAsync<SearchRequest>(stop); }
-        catch (System.Text.Json.JsonException) { }
-    }
-    if (query?.Text is not {Length: > 0 and <= 300} || query.Batch is < 0 or > 999
-        || Search.Terms(query.Text).Length == 0)
-    {
-        await session.Audit(db, "search", "invalid", 0, stop);
-        return Results.BadRequest();
-    }
-    if (query.Project && !session.CanProject)
-    {
-        await session.Audit(db, "project", "denied", 0, stop);
-        return Results.StatusCode(403);
-    }
-    var user = (WindowsIdentity)ctx.User.Identity!;
-    var results = new List<Hit>();
-    var terms = query.Project ? query.Text.Trim() : Search.Terms(query.Text);
-    // Release the database connection before waiting on network file handles.
-    var candidates = new List<Hit>(60);
-    await foreach (var row in Search.Find(db, terms, query.Batch, stop, query.Project))
-        candidates.Add(row);
-    foreach (var row in candidates)
-    {
-        stop.ThrowIfCancellationRequested();
-        if (Access.CanRead(user, row.Path, roots)) results.Add(row);
-    }
-    // Never return results before the audit insert succeeds.
-    await session.Audit(db, query.Project ? "project" : "search", "ok", results.Count, stop);
-    return Results.Json(results);
-});
+    app.MapPost("/" + route, (HttpContext ctx, NpgsqlDataSource db, CancellationToken stop) =>
+        new StaffRequests(Visitor(ctx), db, (WindowsIdentity)ctx.User.Identity!, roots, stop)
+            .Handle(ctx.Request, route));
+}
 app.Run();

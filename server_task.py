@@ -33,7 +33,10 @@ def main():
         import watchdog
         with server_ops.connect() as conn:
             conn.execute("SELECT * FROM sitefile.staff_health LIMIT 1")
-            conn.execute("SELECT * FROM sitefile.staff_search LIMIT 0")
+            conn.execute("SELECT document_id, issued, lat, lon FROM sitefile.staff_search LIMIT 0")
+            conn.execute("SELECT alias FROM sitefile.staff_aliases LIMIT 0")
+            conn.execute("SELECT left_id FROM sitefile.staff_links LIMIT 0")
+            conn.execute("SELECT id FROM sitefile.portal_preferences LIMIT 0")
             conn.execute("SELECT * FROM sitefile.staff_activity LIMIT 0")
             for tool in ("pg_dump", "pg_restore"):
                 server_ops.run_tool(args.pg_bin, tool, "--version")

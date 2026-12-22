@@ -118,6 +118,9 @@ class DirectoryTests(TestCase):
         self.assertEqual((company["documents"], company["projects"]), (2, 1))
         self.assertEqual(company["address"], "Corrected")
         self.assertEqual(self.db.get_property(pid)["subdivision"], "Review Estate")
+        self.assertEqual(self.db.get_property(pid)["tax_map"], "0021")
+        self.assertEqual(self.db.get_property(pid)["grid"], "0014")
+        self.assertEqual(self.db.get_property(pid)["parcel_no"], "0101")
         self.assertEqual(md.account_for(self.db.get_property(pid)), pan)
         self.assertEqual(self.db.stats()["properties"], 2)
 

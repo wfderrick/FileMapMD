@@ -37,6 +37,7 @@ const MAP_OVERLAY_ATTR = {
 };
 
 let mapState = null;
+const mapBgCache = new Map();
 
 const parcelKey = p => p && (p.county_slug || "calvert") + "/" + p.parcel_id;
 const shapeKey = p => p.county + "/" + p.id;
@@ -55,6 +56,8 @@ function mapDestroy() {
   clearTimeout(mapState.searchTimer);
   clearTimeout(mapState.cacheTimer);
   clearTimeout(mapState.countyTimer);
+  mapState.viewportCtrl?.abort();
+  for (const ctrl of mapState.bgCtrls?.values() || []) ctrl.abort();
   window.removeEventListener("resize", mapState.onResize);
   mapState = null;
 }
@@ -82,10 +85,31 @@ function mapFormatCoord(val, pos, neg) {
 function lonToWorldX(lon, zoom) {
   return ((lon + 180) / 360) * TILE_SIZE * Math.pow(2, zoom);
 }
-function latToWorldY(lat, zoom) {
+function latToNormY(lat) {
   const clamped = Math.max(-85.05112878, Math.min(85.05112878, lat));
   const rad = (clamped * Math.PI) / 180;
-  return ((1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2) * TILE_SIZE * Math.pow(2, zoom);
+  return (1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2;
+}
+function mapPreprojectBg(buf) {
+  const raw = new Float32Array(buf);
+  const out = new Float64Array(raw.length);
+  for (let i = 0; i < raw.length; i += 2) {
+    out[i] = (raw[i] + 180) / 360;
+    out[i + 1] = latToNormY(raw[i + 1]);
+  }
+  return out;
+}
+function mapPrepPoints(list) {
+  for (const p of list) {
+    if (p._mx === undefined) {
+      p._mx = (p.lon + 180) / 360;
+      p._my = latToNormY(p.lat);
+    }
+  }
+  return list;
+}
+function latToWorldY(lat, zoom) {
+  return latToNormY(lat) * TILE_SIZE * Math.pow(2, zoom);
 }
 function worldXToLon(wx, zoom) {
   return (wx / (TILE_SIZE * Math.pow(2, zoom))) * 360 - 180;
@@ -123,6 +147,20 @@ function mapViewBounds(st) {
   return { minLat, maxLat, minLon, maxLon };
 }
 
+const MD_VIEW_BOUNDS = { minLat: 37.3, maxLat: 40.2, minLon: -78.8, maxLon: -75.1 };
+
+function mapClampCenter(st) {
+  st.centerLat = Math.max(MD_VIEW_BOUNDS.minLat, Math.min(MD_VIEW_BOUNDS.maxLat, st.centerLat));
+  st.centerLon = Math.max(MD_VIEW_BOUNDS.minLon, Math.min(MD_VIEW_BOUNDS.maxLon, st.centerLon));
+}
+
+function mapSyncZoomButtons(st) {
+  const zin = $('[data-zoom="in"]', st.root);
+  const zout = $('[data-zoom="out"]', st.root);
+  if (zin) zin.disabled = st.zoom >= st.maxZoom - 0.01;
+  if (zout) zout.disabled = st.zoom <= st.minZoom + 0.01;
+}
+
 function mapFitBounds(st, bounds, pad = 0.08) {
   st.centerLat = (bounds.minLat + bounds.maxLat) / 2;
   st.centerLon = (bounds.minLon + bounds.maxLon) / 2;
@@ -131,6 +169,8 @@ function mapFitBounds(st, bounds, pad = 0.08) {
   const zx = Math.log2((st.width * (1 - pad * 2)) / xSpan);
   const zy = Math.log2((st.height * (1 - pad * 2)) / ySpan);
   st.zoom = Math.max(st.minZoom, Math.min(st.maxZoom, Math.min(zx, zy)));
+  mapClampCenter(st);
+  mapSyncZoomButtons(st);
 }
 
 // --- Local cached tile loader (same-origin /api/map/tile/...) ---
@@ -187,6 +227,12 @@ function mapDrawTileLayer(st, ctx, layer, alpha = 1) {
   ctx.globalAlpha = alpha;
   for (let ty = minY; ty <= maxY; ty++) {
     for (let tx = minX; tx <= maxX; tx++) {
+      // Skip tiles outside the Maryland proxy allowlist to avoid HTTP 403 warnings.
+      const tMinLon = (tx / n) * 360 - 180;
+      const tMaxLon = ((tx + 1) / n) * 360 - 180;
+      const tMaxLat = worldYToLat(ty * TILE_SIZE, z);
+      const tMinLat = worldYToLat((ty + 1) * TILE_SIZE, z);
+      if (tMaxLat < 36.5 || tMinLat > 41.5 || tMaxLon < -80.5 || tMinLon > -73.5) continue;
       const dx = (tx * TILE_SIZE - cx) * scale + st.width / 2;
       const dy = (ty * TILE_SIZE - cy) * scale + st.height / 2;
       const tile = mapGetTile(st, layer, z, tx, ty);
@@ -194,7 +240,7 @@ function mapDrawTileLayer(st, ctx, layer, alpha = 1) {
         ctx.drawImage(tile.img, dx, dy, tilePx + 0.5, tilePx + 0.5);
       } else if (layer === "road" || layer === "satellite") {
         // Fallback to cached parent tile while zooming for smooth transitions.
-        for (let dz = 1; dz <= 2 && z - dz >= 7; dz++) {
+        for (let dz = 1; dz <= 5 && z - dz >= 7; dz++) {
           const pz = z - dz;
           const ptx = tx >> dz, pty = ty >> dz;
           const parent = st.tiles.get(`${layer}/${pz}/${ptx}/${pty}?offline=${offlineFlag(st)}`);
@@ -267,6 +313,12 @@ function mapDrawOverlayLayer(st, ctx, layer, alpha = 0.72) {
   ctx.globalAlpha = alpha;
   for (let ty = minY; ty <= maxY; ty++) {
     for (let tx = minX; tx <= maxX; tx++) {
+      // Skip tiles outside the Maryland proxy allowlist to avoid HTTP 403 warnings.
+      const tMinLon = (tx / n) * 360 - 180;
+      const tMaxLon = ((tx + 1) / n) * 360 - 180;
+      const tMaxLat = worldYToLat(ty * TILE_SIZE, z);
+      const tMinLat = worldYToLat((ty + 1) * TILE_SIZE, z);
+      if (tMaxLat < 36.5 || tMinLat > 41.5 || tMaxLon < -80.5 || tMinLon > -73.5) continue;
       const dx = (tx * TILE_SIZE - cx) * scale + st.width / 2;
       const dy = (ty * TILE_SIZE - cy) * scale + st.height / 2;
       const tile = mapGetOverlayTile(st, layer, z, tx, ty);
@@ -451,6 +503,74 @@ function mapDrawLabel(ctx, text, x, y, onDark) {
   ctx.fillText(text, x, y);
 }
 
+function mapRgba32(r, g, b, a) {
+  return ((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255);
+}
+
+function mapDrawBgDots(st, ctx, w, h, isSat, isRoad) {
+  // Rasterize 225k–710k county dots into a buffered offscreen bitmap with direct
+  // Uint32Array pixel writes so dragging blits ONE image instead of stroking paths.
+  const margin = 128;
+  const bw = Math.max(1, Math.round(w) + margin * 2);
+  const bh = Math.max(1, Math.round(h) + margin * 2);
+  const dotSize = st.zoom >= 17 ? 5 : st.zoom >= 15 ? 4 : st.zoom >= 13 ? 3 : 2;
+  const worldScale = TILE_SIZE * Math.pow(2, st.zoom);
+  const cx = lonToWorldX(st.centerLon, st.zoom);
+  const cy = latToWorldY(st.centerLat, st.zoom);
+  const colorKey = `${st.basemap}|${st.status === "none" ? "n" : "a"}|${dotSize}|${[...st.counties].join(",")}|${st.bgVersion || 0}`;
+  const cache = st.bgLayer;
+  if (cache && cache.key === colorKey && cache.zoom === st.zoom && cache.w === bw && cache.h === bh) {
+    const shiftX = cx - cache.cx;
+    const shiftY = cy - cache.cy;
+    if (Math.abs(shiftX) <= margin && Math.abs(shiftY) <= margin) {
+      ctx.drawImage(cache.canvas, -margin - shiftX, -margin - shiftY);
+      return;
+    }
+  }
+  const off = cache?.canvas || document.createElement("canvas");
+  if (off.width !== bw || off.height !== bh) {
+    off.width = bw;
+    off.height = bh;
+  }
+  const octx = off.getContext("2d");
+  const img = octx.createImageData(bw, bh);
+  const px = new Uint32Array(img.data.buffer);
+  const color = isSat
+    ? (st.status === "none" ? mapRgba32(255, 255, 255, 230) : mapRgba32(220, 250, 245, 175))
+    : isRoad
+      ? (st.status === "none" ? mapRgba32(38, 62, 68, 200) : mapRgba32(30, 82, 74, 110))
+      : (st.status === "none" ? mapRgba32(126, 147, 154, 255) : mapRgba32(128, 149, 156, 135));
+  const ox = cx - bw / 2;
+  const oy = cy - bh / 2;
+  const minMx = ox / worldScale;
+  const maxMx = (ox + bw) / worldScale;
+  const minMy = oy / worldScale;
+  const maxMy = (oy + bh) / worldScale;
+  const half = dotSize >> 1;
+  for (const slug of st.counties) {
+    const bg = st.countyBg.get(slug);
+    if (!bg || !bg.length) continue;
+    for (let i = 0; i < bg.length; i += 2) {
+      const mx = bg[i], my = bg[i + 1];
+      if (mx < minMx || mx > maxMx || my < minMy || my > maxMy) continue;
+      const sx = ((mx * worldScale - ox) | 0) - half;
+      const sy = ((my * worldScale - oy) | 0) - half;
+      for (let dy = 0; dy < dotSize; dy++) {
+        const y = sy + dy;
+        if (y < 0 || y >= bh) continue;
+        const row = y * bw;
+        for (let dx = 0; dx < dotSize; dx++) {
+          const x = sx + dx;
+          if (x >= 0 && x < bw) px[row + x] = color;
+        }
+      }
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  st.bgLayer = { canvas: off, key: colorKey, zoom: st.zoom, cx, cy, w: bw, h: bh };
+  ctx.drawImage(off, -margin, -margin);
+}
+
 function mapDraw(st) {
   const canvas = st.canvas;
   if (!canvas || !canvas.isConnected) return;
@@ -580,39 +700,10 @@ function mapDraw(st) {
     }
   }
 
-  // Fast background render of enabled county parcel coordinates
+  // Fast background render of enabled county parcel coordinates (buffered offscreen bitmap)
   const showBg = !st.category && (!st.status || st.status === "none") && !(st.showLots && polys.length);
   if (showBg && st.countyBg.size) {
-    const dotSize = st.zoom >= 17 ? 5 : st.zoom >= 15 ? 3.8 : st.zoom >= 13 ? 2.6 : st.zoom >= 11 ? 2.0 : 1.5;
-    const half = dotSize / 2;
-    const cx = lonToWorldX(st.centerLon, st.zoom);
-    const cy = latToWorldY(st.centerLat, st.zoom);
-    const worldScale = TILE_SIZE * Math.pow(2, st.zoom);
-    const padLat = 0.005, padLon = 0.005;
-
-    if (isSat) {
-      ctx.fillStyle = st.status === "none" ? "rgba(255, 255, 255, 0.9)" : "rgba(220, 250, 245, 0.68)";
-    } else if (isRoad) {
-      ctx.fillStyle = st.status === "none" ? "rgba(38, 62, 68, 0.78)" : "rgba(30, 82, 74, 0.42)";
-    } else {
-      ctx.fillStyle = st.status === "none" ? "#7e939a" : "rgba(128, 149, 156, 0.52)";
-    }
-
-    ctx.beginPath();
-    for (const slug of st.counties) {
-      const bg = st.countyBg.get(slug);
-      if (!bg || !bg.length) continue;
-      for (let i = 0; i < bg.length; i += 2) {
-        const lon = bg[i], lat = bg[i + 1];
-        if (lon < bounds.minLon - padLon || lon > bounds.maxLon + padLon ||
-            lat < bounds.minLat - padLat || lat > bounds.maxLat + padLat) continue;
-        const x = ((lon + 180) / 360) * worldScale - cx + w / 2;
-        const rad = (lat * Math.PI) / 180;
-        const y = ((1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2) * worldScale - cy + h / 2;
-        ctx.rect(x - half, y - half, dotSize, dotSize);
-      }
-    }
-    ctx.fill();
+    mapDrawBgDots(st, ctx, w, h, isSat, isRoad);
   }
 
   // Neighbor connector lines
@@ -727,21 +818,33 @@ function mapDraw(st) {
   ctx.restore();
 
   mapScaleBar(st, ctx, w, h);
-  mapUpdateStatus(st);
+  const statusKey = `${st.zoom >= 14.2}|${st.basemap}|${cacheOnly(st)}|${st.showLots}|${st.failedParcels.size > 0}|${st.failedTiles.size}|${[...st.overlays].join(",")}`;
+  if (st._lastStatusKey !== statusKey) {
+    st._lastStatusKey = statusKey;
+    mapUpdateStatus(st);
+  }
 }
 
 function mapFindHit(st, px, py) {
   const threshold = 11;
-  let best = null, bestDist = threshold * threshold;
-  const searchList = [...st.company, ...st.publicPoints];
-  for (const p of searchList) {
-    const [x, y] = mapProject(st, p.lon, p.lat);
-    const dx = x - px, dy = y - py;
-    const d2 = dx * dx + dy * dy;
-    const bias = p.status !== "none" ? d2 * 0.55 : d2;
-    if (d2 <= threshold * threshold && bias < bestDist) {
-      bestDist = bias;
-      best = p;
+  const maxD2 = threshold * threshold;
+  let best = null, bestDist = maxD2;
+  const worldScale = TILE_SIZE * Math.pow(2, st.zoom);
+  const ox = lonToWorldX(st.centerLon, st.zoom) - st.width / 2;
+  const oy = latToWorldY(st.centerLat, st.zoom) - st.height / 2;
+  for (const list of [st.company, st.publicPoints]) {
+    for (const p of list) {
+      const mx = p._mx !== undefined ? p._mx : (p.lon + 180) / 360;
+      const my = p._my !== undefined ? p._my : latToNormY(p.lat);
+      const dx = mx * worldScale - ox - px;
+      const dy = my * worldScale - oy - py;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > maxD2) continue;
+      const bias = p.status !== "none" ? d2 * 0.55 : d2;
+      if (bias < bestDist) {
+        bestDist = bias;
+        best = p;
+      }
     }
   }
   return best;
@@ -770,12 +873,25 @@ function mapShowTooltip(st, point, px, py) {
 
 async function mapFetchViewport(st) {
   if (!st || !st.canvas?.isConnected) return;
+  st.viewportCtrl?.abort();
+  const ctrl = new AbortController();
+  st.viewportCtrl = ctrl;
   const bounds = mapViewBounds(st);
+  const minLat = Math.max(37.01, bounds.minLat);
+  const maxLat = Math.min(40.99, bounds.maxLat);
+  const minLon = Math.max(-79.99, bounds.minLon);
+  const maxLon = Math.min(-74.01, bounds.maxLon);
+  if (minLat >= maxLat || minLon >= maxLon) {
+    st.company = [];
+    st.publicPoints = [];
+    mapRequestDraw(st);
+    return;
+  }
   const params = new URLSearchParams({
-    minLat: Math.max(37.01, bounds.minLat).toFixed(5),
-    maxLat: Math.min(40.99, bounds.maxLat).toFixed(5),
-    minLon: Math.max(-79.99, bounds.minLon).toFixed(5),
-    maxLon: Math.min(-74.01, bounds.maxLon).toFixed(5),
+    minLat: minLat.toFixed(5),
+    maxLat: maxLat.toFixed(5),
+    minLon: minLon.toFixed(5),
+    maxLon: maxLon.toFixed(5),
     include_public: st.zoom >= 12.2 ? "1" : "0",
     counties: [...st.counties].join(",") || "calvert",
   });
@@ -783,13 +899,16 @@ async function mapFetchViewport(st) {
   if (st.category) params.set("category", st.category);
   const req = ++st.viewportReq;
   try {
-    const data = await request("map/viewport?" + params);
+    const res = await fetch(apiBase + "map/viewport?" + params, { signal: ctrl.signal });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Unable to load map.");
     if (mapState !== st || req !== st.viewportReq) return;
-    st.company = data.items;
-    st.publicPoints = data.public;
+    st.company = mapPrepPoints(data.items);
+    st.publicPoints = mapPrepPoints(data.public);
     mapRequestDraw(st);
   } catch (err) {
-    if (mapState && req === st.viewportReq) toast(err.message);
+    if (err.name === "AbortError") return;
+    if (mapState === st && req === st.viewportReq) toast(err.message);
   }
 }
 
@@ -862,6 +981,17 @@ function mapRenderInspector(st, data) {
       </button>`).join("")}</div>`
     : `<p class="mapMuted">No matching parcels within ${Math.round(data.radius_ft).toLocaleString()} ft.</p>`;
 
+  const linkedProp = data.properties?.[0] || null;
+  const taxMapVal = p.tax_map || linkedProp?.tax_map || st.selectedShape?.tax_map || "";
+  const gridVal = p.grid || linkedProp?.grid || st.selectedShape?.grid || "";
+  const parcelNoVal = p.parcel_no || linkedProp?.parcel_no || st.selectedShape?.parcel_no || "";
+
+  const copyBtn = (val, label) => val
+    ? `<button type="button" class="mapCopyBtn" data-copy="${esc(val)}" title="Copy ${label}" aria-label="Copy ${label}">${icon("copy")}</button>`
+    : "";
+  const coordsStr = `${mapFormatCoord(p.lat, "N", "S")}, ${mapFormatCoord(p.lon, "E", "W")}`;
+  const mapGridParcel = [taxMapVal && `Map ${taxMapVal}`, gridVal && `Grid ${gridVal}`, parcelNoVal && `Parcel ${parcelNoVal}`].filter(Boolean).join(" · ");
+
   panel.innerHTML = `<div class="mapInspectorInner">
     <div class="mapInspectorTop">
       <span class="mapStatusPill"><i class="dot-${esc(data.status || "none")}"></i>${esc(data.status_label)}</span>
@@ -871,17 +1001,21 @@ function mapRenderInspector(st, data) {
     <p class="mapSub">${esc([p.city, p.state, p.zip].filter(Boolean).join(" "))}</p>
     <p class="mapMuted">GIS reference only. Check the recorded plat or survey for boundaries.</p>
     <p class="mapMuted" data-shape-status>Checking boundary coverage…</p>
+    <button type="button" class="secondary" data-prior-map>${icon("folder")}Prior work near this lot</button>
     ${reviewBox}
     ${pendingBox}
-    <div class="mapMeta">${pairs([
-      ["Tax account", p.parcel_id],
-      ["Maryland account", p.account_key || ""],
-      ["County", p.county || "Calvert"],
-      ["Subdivision", p.subdivision_name || "—"],
-      ["Plat details", lotLine || "—"],
-      ["Land area", p.acres ? p.acres + " acres" : "—"],
-      ["Coordinates", mapFormatCoord(p.lat, "N", "S") + ", " + mapFormatCoord(p.lon, "E", "W")],
-    ])}</div>
+    <div class="mapMeta"><dl>
+      <div><dt>Tax account</dt><dd><span>${esc(p.parcel_id)}</span>${copyBtn(p.parcel_id, "tax account")}</dd></div>
+      ${p.account_key ? `<div><dt>Maryland account</dt><dd><span>${esc(p.account_key)}</span>${copyBtn(p.account_key, "Maryland account")}</dd></div>` : ""}
+      <div><dt>Tax map</dt><dd><span data-meta-tax-map>${esc(taxMapVal || "—")}</span>${copyBtn(mapGridParcel || taxMapVal, "map, grid, and parcel")}</dd></div>
+      <div><dt>Parcel</dt><dd><span data-meta-parcel-no>${esc(parcelNoVal || "—")}</span></dd></div>
+      <div><dt>Grid</dt><dd><span data-meta-grid>${esc(gridVal || "—")}</span></dd></div>
+      <div><dt>County</dt><dd>${esc(p.county || "Calvert")}</dd></div>
+      <div><dt>Subdivision</dt><dd>${esc(p.subdivision_name || "—")}</dd></div>
+      <div><dt>Plat details</dt><dd>${esc(lotLine || "—")}</dd></div>
+      <div><dt>Land area</dt><dd>${esc(p.acres ? p.acres + " acres" : "—")}</dd></div>
+      <div><dt>Coordinates</dt><dd><span>${esc(coordsStr)}</span>${copyBtn(`${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}`, "coordinates")}</dd></div>
+    </dl></div>
     ${p.legal ? `<p class="mapLegal">${esc(p.legal)}</p>` : ""}
 
     <div class="mapSection"><h3>Company property</h3>${propsHtml}</div>
@@ -917,6 +1051,20 @@ function mapRenderInspector(st, data) {
     mapRenderInspector(st, null);
     mapRequestDraw(st);
   };
+  $$("[data-copy]", panel).forEach(btn => {
+    btn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy);
+        toast("Copied: " + btn.dataset.copy);
+      } catch {
+        toast("Unable to access clipboard.");
+      }
+    };
+  });
+  $("[data-prior-map]", panel).onclick = () => openPriorWork({
+    county: p.county_slug || "calvert", account: p.parcel_id,
+    counties: [...st.counties].join(","), radius_ft: st.radiusFt
+  });
   $("[data-radius]", panel).onchange = e => {
     st.radiusFt = Number(e.target.value);
     mapSelectAccount(st, p.parcel_id, false, p.county_slug || "calvert");
@@ -943,7 +1091,10 @@ function mapRenderInspector(st, data) {
         "Add property", async form => {
           const saved = await request("calvert/add", {
             account: p.parcel_id, county: p.county_slug || "calvert",
-            refreshed: data.refreshed, subdivision: form.subdivision
+            refreshed: data.refreshed, subdivision: form.subdivision,
+            tax_map: p.tax_map || st.selectedShape?.tax_map || "",
+            grid: p.grid || st.selectedShape?.grid || "",
+            parcel_no: p.parcel_no || st.selectedShape?.parcel_no || "",
           });
           location.hash = "#property/" + saved.id;
           toast("Property added");
@@ -960,7 +1111,11 @@ async function mapLoadSelectedShape(st, account, county = "calvert") {
     const res = await request("map/parcel-shape?account=" + encodeURIComponent(account) + "&county=" + encodeURIComponent(county) + "&offline=" + offline);
     if (mapState !== st || selection !== st.selectionRequest || offline !== offlineFlag(st)) return;
     st.selectedShape = res.shape || null;
-    message = res.shape ? (cacheOnly(st) ? "Cached boundary · may be out of date" : "Boundary available") : "No boundary returned for this parcel.";
+    message = res.shape
+      ? (res.shape.source === "local"
+          ? `Local boundary${res.shape.saved_at ? " · saved " + res.shape.saved_at : ""}`
+          : (cacheOnly(st) ? "Cached boundary · may be out of date" : "Boundary available"))
+      : "No boundary returned for this parcel.";
     mapRequestDraw(st);
   } catch {
     message = cacheOnly(st) ? "Boundary unavailable in local cache." : "Boundary request failed.";
@@ -968,6 +1123,15 @@ async function mapLoadSelectedShape(st, account, county = "calvert") {
   if (mapState !== st || selection !== st.selectionRequest || offline !== offlineFlag(st)) return;
   const hint = $("[data-shape-status]", st.root);
   if (hint) hint.textContent = message;
+  if (st.selectedShape && st.selected) {
+    const p = st.selected.parcel;
+    const lp = st.selected.properties?.[0] || null;
+    for (const [sel, key] of [["[data-meta-tax-map]", "tax_map"], ["[data-meta-grid]", "grid"], ["[data-meta-parcel-no]", "parcel_no"]]) {
+      const val = p[key] || lp?.[key] || st.selectedShape[key];
+      const cell = $(sel, st.root);
+      if (cell && val) cell.textContent = val;
+    }
+  }
 }
 
 async function mapSelectAccount(st, account, panTo = true, county = "") {
@@ -1055,7 +1219,8 @@ function mapBindCanvas(st) {
       const dx = e.clientX - startX, dy = e.clientY - startY;
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
       st.centerLon = worldXToLon(startWX - dx, st.zoom);
-      st.centerLat = Math.max(36.8, Math.min(41.2, worldYToLat(startWY - dy, st.zoom)));
+      st.centerLat = worldYToLat(startWY - dy, st.zoom);
+      mapClampCenter(st);
       mapShowTooltip(st, null);
       mapRequestDraw(st);
       return;
@@ -1090,10 +1255,14 @@ function mapBindCanvas(st) {
     const px = e.clientX - rect.left, py = e.clientY - rect.top;
     const [lonBefore, latBefore] = mapUnproject(st, px, py);
     const delta = e.deltaY < 0 ? 0.55 : -0.55;
-    st.zoom = Math.max(st.minZoom, Math.min(st.maxZoom, st.zoom + delta));
+    const nextZoom = Math.max(st.minZoom, Math.min(st.maxZoom, st.zoom + delta));
+    if (nextZoom === st.zoom) return;
+    st.zoom = nextZoom;
     const [lonAfter, latAfter] = mapUnproject(st, px, py);
     st.centerLon += lonBefore - lonAfter;
-    st.centerLat = Math.max(36.8, Math.min(41.2, st.centerLat + (latBefore - latAfter)));
+    st.centerLat += latBefore - latAfter;
+    mapClampCenter(st);
+    mapSyncZoomButtons(st);
     mapRequestDraw(st);
     mapScheduleViewport(st);
   }, { passive: false });
@@ -1103,6 +1272,8 @@ function mapBindCanvas(st) {
     st.centerLon = lon;
     st.centerLat = lat;
     st.zoom = Math.min(st.maxZoom, st.zoom + 1.2);
+    mapClampCenter(st);
+    mapSyncZoomButtons(st);
     mapRequestDraw(st);
     mapScheduleViewport(st);
   });
@@ -1245,6 +1416,11 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
     overlays: new Set(),
     counties: initialCounties,
     countyBg: new Map(),
+    bgLayer: null,
+    bgVersion: 0,
+    bgCtrls: new Map(),
+    viewportCtrl: null,
+    _lastStatusKey: "",
     countyMeta: summary.available_counties || [],
     tiles: new Map(),
     failedTiles: new Map(),
@@ -1291,7 +1467,7 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
       st.failedParcels.clear();
       st.failedTiles.clear();
       st.basemap = next;
-      if (st.selected) {
+      if (st.selected && !st.selectedShape) {
         const p = st.selected.parcel;
         mapLoadSelectedShape(st, p.parcel_id, p.county_slug || "calvert");
       }
@@ -1349,6 +1525,7 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
   $("#mapCategory", container).onchange = e => {
     st.category = e.target.value;
     mapFetchViewport(st);
+    mapRefreshSummary(st);
   };
 
   $$("[data-zoom]", container).forEach(btn => {
@@ -1357,6 +1534,8 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
       if (mode === "in") st.zoom = Math.min(st.maxZoom, st.zoom + 0.9);
       else if (mode === "out") st.zoom = Math.max(st.minZoom, st.zoom - 0.9);
       else mapFitBounds(st, st.bounds, 0.06);
+      mapClampCenter(st);
+      mapSyncZoomButtons(st);
       mapRequestDraw(st);
       mapScheduleViewport(st);
     };
@@ -1422,30 +1601,59 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
   }
 }
 
-async function mapLoadCountyBg(st, slug) {
-  if (st.countyBg.has(slug)) return;
+async function mapLoadCountyBg(st, slug, force = false) {
+  const meta = (st.countyMeta || []).find(c => c.slug === slug);
+  const stamp = meta?.refreshed || "";
+  const cacheKey = `${apiBase}:${slug}:${stamp}`;
+  if (!force && st.countyBg.has(slug)) return;
+  if (!force && mapBgCache.has(cacheKey)) {
+    st.countyBg.set(slug, mapBgCache.get(cacheKey));
+    st.bgVersion = (st.bgVersion || 0) + 1;
+    mapRequestDraw(st);
+    return;
+  }
+  st.bgCtrls?.get(slug)?.abort();
+  const ctrl = new AbortController();
+  st.bgCtrls?.set(slug, ctrl);
   try {
-    const res = await fetch(`${apiBase}map/background?county=${encodeURIComponent(slug)}`);
+    const qs = `county=${encodeURIComponent(slug)}${stamp ? "&v=" + encodeURIComponent(stamp) : ""}`;
+    const res = await fetch(`${apiBase}map/background?${qs}`, { signal: ctrl.signal });
     if (res.ok && mapState === st) {
       const buf = await res.arrayBuffer();
-      if (buf.byteLength) {
-        st.countyBg.set(slug, new Float32Array(buf));
+      if (buf.byteLength && mapState === st) {
+        const projected = mapPreprojectBg(buf);
+        for (const k of [...mapBgCache.keys()]) {
+          if (k.startsWith(`${apiBase}:${slug}:`)) mapBgCache.delete(k);
+        }
+        mapBgCache.set(cacheKey, projected);
+        st.countyBg.set(slug, projected);
+        st.bgVersion = (st.bgVersion || 0) + 1;
         mapRequestDraw(st);
       }
     }
-  } catch { /* non-fatal */ }
+  } catch (err) {
+    if (err.name !== "AbortError") { /* non-fatal */ }
+  } finally {
+    if (st.bgCtrls?.get(slug) === ctrl) st.bgCtrls.delete(slug);
+  }
 }
 
 async function mapRefreshSummary(st) {
   try {
-    const s = await request("map/summary?counties=" + encodeURIComponent([...st.counties].join(",") || "calvert"));
+    const qs = new URLSearchParams({ counties: [...st.counties].join(",") || "calvert" });
+    if (st.category) qs.set("category", st.category);
+    const s = await request("map/summary?" + qs);
     if (mapState === st) {
       if (s.counties.join(",") !== [...st.counties].join(",")) return;
       st.bounds = s.bounds;
       for (const button of $$("[data-status]", st.root))
         $("b", button).textContent = (s.counts[button.dataset.status] || 0).toLocaleString();
       const totalEl = $(".mapTotal", st.root);
-      if (totalEl) totalEl.textContent = `${s.total.toLocaleString()} parcels · Recent = issue within ${s.active_days} days`;
+      if (totalEl) {
+        totalEl.textContent = st.category
+          ? `${st.category} · ${s.total.toLocaleString()} total parcels`
+          : `${s.total.toLocaleString()} parcels · Recent = issue within ${s.active_days} days`;
+      }
     }
   } catch { /* non-fatal */ }
 }
@@ -1466,7 +1674,7 @@ async function mapRenderCountyList(st, host) {
       if (!c.error && st.counties.has(c.slug)) {
         mapRefreshSummary(st);
         st.countyBg.delete(c.slug);
-        await mapLoadCountyBg(st, c.slug);
+        await mapLoadCountyBg(st, c.slug, true);
         mapFetchViewport(st);
       }
       toast(c.error ? `${c.short}: ${c.error}` : `${c.name} ready (${c.total.toLocaleString()} accounts)`);
@@ -1476,10 +1684,10 @@ async function mapRenderCountyList(st, host) {
     const checked = st.counties.has(c.slug);
     const pct = c.running && c.expected ? Math.min(100, Math.round((c.loaded / c.expected) * 100)) : 0;
     const right = c.running
-      ? `<small>${c.queued ? "Queued…" : `${(c.loaded || 0).toLocaleString()} / ${(c.expected || 0).toLocaleString() || "…"}${c.expected ? " (" + pct + "%)" : ""}`}</small><button type="button" class="text" data-cancel-county="${c.slug}">Cancel</button>`
+      ? `<small>${c.queued ? "Queued…" : `${c.stage === "polygons" ? "Lot lines " : ""}${(c.loaded || 0).toLocaleString()} / ${(c.expected || 0).toLocaleString() || "…"}${c.expected ? " (" + pct + "%)" : ""}`}</small><button type="button" class="text" data-cancel-county="${c.slug}">Cancel</button>`
       : c.downloaded
-        ? `<small>${c.total.toLocaleString()} · ${esc((c.refreshed||"").slice(0,10))}</small>${demo || cacheOnly(st) ? "" : `<button type="button" class="text" data-dl-county="${c.slug}">Refresh</button>`}`
-        : (demo || cacheOnly(st) ? `<small>—</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
+        ? `<small>${c.total.toLocaleString()} · ${c.polygons_total ? "Lots saved · " : ""}${esc((c.refreshed||"").slice(0,10))}</small>${demo || st.offline ? "" : `${!c.polygons_total ? `<button type="button" class="text" data-dl-lots="${c.slug}">Download lots</button>` : ""}<button type="button" class="text" data-dl-county="${c.slug}">Refresh</button>`}`
+        : (demo || st.offline ? `<small>—</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
     return `<div class="mapMenuRow">
       <label><input type="checkbox" data-county-toggle="${c.slug}" ${checked ? "checked" : ""} ${!c.downloaded && !demo ? "disabled" : ""}>${esc(c.short)}</label>
       <span class="mapCountyRight">${right}</span>
@@ -1513,6 +1721,7 @@ async function mapRenderCountyList(st, host) {
       } else {
         st.counties.delete(slug);
         st.countyBg.delete(slug);
+        st.bgCtrls?.get(slug)?.abort();
         if (st.selected?.parcel.county_slug === slug) $("[data-map-close]", st.root)?.click();
       }
       mapSetPref("sitefile_map_counties", [...st.counties].join(","));
@@ -1533,12 +1742,27 @@ async function mapRenderCountyList(st, host) {
       mapRenderCountyList(st, host);
     };
   });
+  $$("[data-dl-lots]", host).forEach(btn => {
+    btn.onclick = async () => {
+      const slug = btn.dataset.dlLots;
+      const meta = items.find(c => c.slug === slug);
+      btn.disabled = true;
+      try {
+        await request(`counties/${slug}/polygons`, {});
+        toast(`Downloading lot lines for ${meta?.short || slug}…`);
+        mapRenderCountyList(st, host);
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message);
+      }
+    };
+  });
   $$("[data-dl-county]", host).forEach(btn => {
     btn.onclick = async () => {
       const slug = btn.dataset.dlCounty;
       const meta = items.find(c => c.slug === slug);
       formDialog(`Download ${meta?.name || slug}`,
-        `<p>Download public tax accounts, addresses, legal descriptions, land areas, and coordinates for <b>${esc(meta?.name || slug)}</b> from Maryland Open Data into a separate local database.</p>
+        `<p>Download public tax accounts, addresses, legal descriptions, land areas, coordinates, and parcel boundary polygons for <b>${esc(meta?.name || slug)}</b> from Maryland Open Data and MD iMAP into a local database.</p>
          <p>Nothing is sent from your company catalog. You can toggle this county on or off anytime to keep memory usage low.</p>`,
         "Download county", async () => {
           await request(`counties/${slug}/refresh`, {});

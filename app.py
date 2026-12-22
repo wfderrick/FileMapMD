@@ -1,5 +1,6 @@
 """Local-only HTTP interface to Sitefile. Run with python app.py --open."""
 import argparse
+import gzip
 import json
 import io
 import secrets
@@ -21,6 +22,8 @@ import folder_import
 import matching
 import maryland
 import parcel_map
+import prior_work
+import property_coordinates
 import cad_tools
 import workflows
 import health
@@ -46,6 +49,8 @@ ASSETS = {
     "/cad.css": ("cad.css", "text/css; charset=utf-8"),
     "/maryland.js": ("maryland.js", "text/javascript; charset=utf-8"),
     "/maryland.css": ("maryland.css", "text/css; charset=utf-8"),
+    "/prior_work.js": ("prior_work.js", "text/javascript; charset=utf-8"),
+    "/prior_work.css": ("prior_work.css", "text/css; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/map.css": ("map.css", "text/css; charset=utf-8"),
     "/workflows.js": ("workflows.js", "text/javascript; charset=utf-8"),
@@ -74,6 +79,8 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, data_dir, port=8765, *, worker=True):
         self.library = open_library(data_dir)
+        self._coord_stop = threading.Event()
+        self._coord_thread = property_coordinates.initialize_async(self.library, self._coord_stop)
         self.counties = maryland.CountyHub(self.library)
         self.directory = self.counties.get("calvert")
         self.sample_counties = None
@@ -169,6 +176,9 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         super().server_close()
+        self._coord_stop.set()
+        if self._coord_thread.is_alive():
+            self._coord_thread.join(timeout=2)
         self.map.close()
         if self.sample_map:
             self.sample_map.close()
@@ -215,11 +225,21 @@ class Handler(BaseHTTPRequestHandler):
                          "frame-ancestors 'none'; object-src 'none'; form-action 'self'")
         self.sent = True
 
-    def json(self, obj, status=200):
-        data = json.dumps(obj, ensure_ascii=True).encode("ascii")
-        self.headers_for(status, "application/json", len(data))
+    def _send_bytes(self, status, content_type, data, cache="no-store", compressible=False):
+        if (compressible and len(data) >= 1024
+                and "gzip" in self.headers.get("Accept-Encoding", "").lower()):
+            data = gzip.compress(data, compresslevel=5)
+            self.headers_for(status, content_type, len(data), cache=cache)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        else:
+            self.headers_for(status, content_type, len(data), cache=cache)
         self.end_headers()
         self.wfile.write(data)
+
+    def json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=True).encode("ascii")
+        self._send_bytes(status, "application/json", data, compressible=True)
 
     def do_GET(self):
         self.dispatch()
@@ -325,6 +345,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/api/calvert/directory", "/api/calvert/status"):
             directory = self.server.directory if db is self.server.library else self.server.sample_directory
             self.json(directory.status() if path.endswith("/status") else directory.search(params))
+        elif path == "/api/prior-work":
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json(prior_work.report(service, params))
+        elif path == "/api/prior-work/files":
+            self.json(prior_work.files(db, params))
         elif path == "/api/counties":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json({"items": hub.statuses()})
@@ -354,9 +379,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/map/background":
             service = self.server.map if db is self.server.library else self.server.sample_map
             data = service.background_bytes(params.get("county", "calvert"))
-            self.headers_for(200, "application/octet-stream", len(data))
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_bytes(200, "application/octet-stream", data,
+                             cache="private, max-age=300", compressible=True)
         elif match := re.fullmatch(r"/api/map/overlay/(flood|wetlands|contours|easements)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
             service = self.server.map if db is self.server.library else self.server.sample_map
             data, mime = service.overlay_tile(match[1], int(match[2]), int(match[3]), int(match[4]), cache_only=params.get("offline") == "1")
@@ -513,6 +537,12 @@ class Handler(BaseHTTPRequestHandler):
         elif match := re.fullmatch(r"/api/saved-searches/([1-9]\d{0,17})/(pin|delete)", path):
             fn = workflows.toggle_saved_search_pin if match[2] == "pin" else workflows.delete_saved_search
             self.json(fn(db, int(match[1])))
+        elif path == "/api/prior-work/issue":
+            self.json(prior_work.issue(db, meta))
+        elif path == "/api/prior-work/link":
+            self.json(prior_work.link(db, meta))
+        elif path == "/api/prior-work/expected":
+            self.json(prior_work.set_expected(db, meta))
         elif path == "/api/project-state":
             self.json(workflows.set_project_state(db, meta))
         elif path == "/api/watchlists":
@@ -526,13 +556,13 @@ class Handler(BaseHTTPRequestHandler):
             self.json(workflows.add_subdivision_alias(db, meta), 201)
         elif match := re.fullmatch(r"/api/subdivision-aliases/([1-9]\d{0,17})/delete", path):
             self.json(workflows.delete_subdivision_alias(db, int(match[1])))
-        elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/(refresh|cancel)", path):
+        elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/(refresh|polygons|cancel)", path):
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             directory = hub.get(match[1])
-            if match[2] == "refresh":
+            if match[2] in ("refresh", "polygons"):
                 if (self.server.map if db is self.server.library else self.server.sample_map).offline:
                     raise AppError("Switch off cache-only mode before refreshing county data.", 409)
-                self.json(directory.start(), 202)
+                self.json(directory.start_polygons() if match[2] == "polygons" else directory.start(), 202)
             else:
                 directory.stop.set()
                 self.json(directory.status())

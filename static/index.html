@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sitefile · Document library</title>
+  <title>Sitefile · Property map</title>
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/sources.css">
@@ -14,6 +14,8 @@
   <link rel="stylesheet" href="/map.css">
   <link rel="stylesheet" href="/workflows.css">
   <link rel="stylesheet" href="/cad.css">
+  <link rel="stylesheet" href="/prior_work.css">
+  <script defer src="/prior_work.js"></script>
   <script defer src="/cad.js"></script>
   <script defer src="/workflows.js"></script>
   <script defer src="/map.js"></script>
@@ -27,11 +29,11 @@
 <body>
   <header>
     <div class="wrap topbar">
-      <a class="brand" href="#documents"><img src="/logo.svg" width="35" height="35" alt="">Sitefile</a>
+      <a class="brand" href="#map"><img src="/logo.svg" width="35" height="35" alt="">Sitefile</a>
       <nav aria-label="Library">
-        <a href="#documents" data-icon="folder">Documents</a>
-        <a href="#properties" data-icon="map">Properties</a>
-        <a href="#starred" data-icon="star">Starred</a>
+        <a href="#map" data-icon="map">Map</a>
+        <a href="#properties" data-icon="pin">Properties</a>
+        <a href="#documents" data-icon="folder">Files</a>
         <a href="#sources" data-icon="server">Sources</a>
       </nav>
       <div class="actions">
@@ -44,10 +46,10 @@
   <main class="wrap">
     <section id="sourcesPage" hidden></section>
     <div id="libraryPage">
-    <section class="hero">
+    <section class="hero" hidden>
       <div class="map"></div>
       <div class="intro">
-        <h1 id="heading">Document library</h1>
+        <h1 id="heading">Files</h1>
         <div class="search">
           <span data-icon="search"></span>
           <input type="search" id="search" aria-label="Search library" maxlength="300" autocomplete="off"
@@ -58,18 +60,17 @@
       </div>
     </section>
     <div id="drawingTabs" class="sourceTabs" hidden>
-      <a href="#documents">All documents</a><a href="#cad">Civil 3D drawings</a>
+      <a href="#documents">All files</a><a href="#cad">Civil 3D drawings</a><a href="#starred">Starred</a>
     </div>
     <div id="propertyTabs" class="sourceTabs" hidden>
       <a href="#properties">Company properties</a>
-      <a href="#calvert">Calvert County directory</a>
-      <a href="#map">Property map</a>
+      <a href="#calvert">Missing coordinates / Calvert lookup</a>
     </div>
     <div id="countyStatus" hidden></div>
-    <div id="mapContainer" hidden></div>
+    <div id="mapContainer"></div>
     <div id="savedBar" class="savedBar" hidden></div>
     <div id="property"></div>
-    <section id="controls" aria-label="Filters">
+    <section id="controls" aria-label="Filters" hidden>
       <div class="toolbar">
         <div class="tools">
           <label class="select"><span data-icon="type"></span><select id="category" aria-label="Document type"></select><span data-icon="down"></span></label>
@@ -107,8 +108,8 @@
         <label class="check"><input id="unassigned" type="checkbox">Unassigned only</label>
       </div>
     </section>
-    <section id="results" aria-label="Library results"></section>
-    <footer>
+    <section id="results" aria-label="Library results" hidden></section>
+    <footer hidden>
       <span id="count" role="status"></span><div class="pager" id="pager"></div>
     </footer>
     </div>

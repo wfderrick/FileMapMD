@@ -28,7 +28,9 @@ For an existing SQLite library, follow POSTGRES.md and run the migration once be
 & $py -B worker.py list
 ~~~
 
-As catalog owner, run staff/search-view.sql followed by staff/grants.sql in the intended database. Use a fresh portal login if upgrading from a pilot with broader grants. The grants script adds privileges and does not remove old ones. Never share this credential with employees. The three views include unfiltered candidate metadata, health totals and the 50 newest audit records. Only the application checks the caller's identity. Its only write privilege is inserting audit event fields.
+As catalog owner, run staff/search-view.sql followed by staff/grants.sql in the intended database. Use a fresh portal login if upgrading from a pilot with broader grants. The grants script adds privileges and does not remove old ones. Never share this credential with employees. The portal reads candidate metadata, file relationships, subdivision rules, health totals and the 50 newest audit records through five views. It can insert audit events and manage the signed-in user's saved searches and watches. It has no edit rights on the engineering records. Keep the portal login separate from the database owner and deny it any role that bypasses row-level security.
+
+For a Phase 12 upgrade, stop the previous worker and console, back up the database and managed files, then initialize the new catalog as above. Start the operator with the same data directory that holds the county snapshots. The operator fills the coordinate index when it first sees each snapshot, on directory refresh and on property changes. Check **Sources → Server**, reapply both SQL scripts before publishing the staff site, then restart the updated worker. Confirm the staff views are detected and complete the [two-account pilot](PHASE12.md). Keep the old application package and its matching backup together for rollback.
 
 ~~~powershell
 & $py -B worker.py add '\\fileserver\Surveys\Pilot' --name 'Pilot' --extensions dwg,dxf,pdf --interval-minutes 720
@@ -54,15 +56,15 @@ The reader group is required. Engineer and administrator groups are optional. Us
 
 | Role | Browser capabilities |
 | --- | --- |
-| Reader | Search permitted files and copy paths |
-| Engineer | Reader actions and Show project for exact job numbers |
+| Reader | Search permitted files, copy paths, save searches, watch updates, inspect results and export a CSV of the current batch |
+| Engineer | Reader actions, exact project searches and nearby project history |
 | Administrator | Engineer actions and Server health and activity |
 
 Every role must pass a live read check for each candidate under the employee's Windows token. The portal excludes managed uploads and files outside approved roots. Roles do not grant write access, bypass share or NTFS permissions, or change rights when an employee opens a file in Civil 3D. Review the sensitivity of indexed notes and property data linked to readable files. The Civil 3D palette in this release is for the private workstation console. Staff can paste copied paths into Civil 3D.
 
 IT must verify Kerberos delegation to SMB for this domain and IIS identity. Confirm the actual employee identity on the file server from a second machine. If authorized searches return empty results, check that identity and the UNC allowlist. Never substitute the worker's credentials for a failed access check. See [Microsoft Windows Authentication](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/windowsauth?view=aspnetcore-10.0).
 
-Sitefile records authenticated sessions, searches, project requests, health views and rejected role checks in sitefile.portal_audit. Fields include time, account, role, action, outcome and count returned. Search terms, file paths and denied candidate counts are omitted. Audit insertion must succeed before results are returned. Use IIS logs for authentication failures and file-server auditing for actual file opens. Set access, archive and retention rules for all logs. Database owners can change the audit table.
+Sitefile records authenticated sessions, searches, project requests, personal workflow actions, previews, nearby requests, exports, health views and rejected role checks in sitefile.portal_audit. Fields include time, account, role, action, outcome and count returned. Search terms, file paths and denied candidate counts are omitted. Audit insertion must succeed before results are returned. Use IIS logs for authentication failures and file-server auditing for actual file opens. Set access, archive and retention rules for all logs. Database owners can change the audit table.
 
 ## 3. Back up and monitor
 
@@ -114,7 +116,7 @@ $set = 'E:\SitefileBackups\REPLACE_WITH_COMPLETE_SET'
 Copy-Item -LiteralPath "$set\files" -Destination 'D:\RestoreTest\files' -Recurse
 ~~~
 
-3. Reapply portal grants to the test login. Check source totals, properties, document versions, PDF search, a managed revision and the audit history. Treat restored health records as historical. Validate against isolated copies of linked files before permitting network access. Record elapsed recovery time and compare it to the firm's requirements.
+3. Reapply portal grants to the test login. Check source totals, properties, document versions, issue confirmations, relationships, personal preferences, PDF search, a managed revision and the audit history. Treat restored health records as historical. Validate against isolated copies of linked files before permitting network access. Record elapsed recovery time and compare it to the firm's requirements.
 4. For rollback, stop the IIS application, disable and stop the three tasks, preserve the failed state, then restore the previous application and matching pre-upgrade database and files. Verify before changing bindings or restarting tasks. Never restore over a running catalog.
 
 See [pg_dump](https://www.postgresql.org/docs/16/app-pgdump.html) and [pg_restore](https://www.postgresql.org/docs/16/app-pgrestore.html).
