@@ -153,7 +153,10 @@ function mapViewBounds(st) {
   return { minLat, maxLat, minLon, maxLon };
 }
 
-const MD_VIEW_BOUNDS = { minLat: 37.3, maxLat: 40.2, minLon: -78.8, maxLon: -75.1 };
+// Camera window covering Maryland with padding past every state border, including
+// Garrett / Allegany / Washington in the west, the Eastern Shore, and Southern MD.
+const MD_VIEW_BOUNDS = { minLat: 37.0, maxLat: 40.7, minLon: -80.4, maxLon: -74.1 };
+const MD_QUERY_BOUNDS = { minLat: 36.51, maxLat: 41.49, minLon: -80.49, maxLon: -73.51 };
 
 function mapClampCenter(st) {
   st.centerLat = Math.max(MD_VIEW_BOUNDS.minLat, Math.min(MD_VIEW_BOUNDS.maxLat, st.centerLat));
@@ -408,10 +411,10 @@ async function mapFetchGisLayer(st, layer) {
   if (!st || !st.canvas?.isConnected || demo || !LOCAL_GIS_LAYERS.has(layer)) return;
   if (!st.overlays.has(layer)) return;
   const bounds = mapViewBounds(st);
-  const minLat = Math.max(36.51, bounds.minLat);
-  const maxLat = Math.min(41.49, bounds.maxLat);
-  const minLon = Math.max(-80.49, bounds.minLon);
-  const maxLon = Math.min(-73.51, bounds.maxLon);
+  const minLat = Math.max(MD_QUERY_BOUNDS.minLat, bounds.minLat);
+  const maxLat = Math.min(MD_QUERY_BOUNDS.maxLat, bounds.maxLat);
+  const minLon = Math.max(MD_QUERY_BOUNDS.minLon, bounds.minLon);
+  const maxLon = Math.min(MD_QUERY_BOUNDS.maxLon, bounds.maxLon);
   if (minLat >= maxLat || minLon >= maxLon) return;
   const counties = [...st.counties].join(",") || "calvert";
   const key = `${layer}|${counties}|${st.gisVersion}|${minLat.toFixed(4)}|${maxLat.toFixed(4)}|${minLon.toFixed(4)}|${maxLon.toFixed(4)}`;
@@ -1047,10 +1050,10 @@ async function mapFetchViewport(st) {
   const ctrl = new AbortController();
   st.viewportCtrl = ctrl;
   const bounds = mapViewBounds(st);
-  const minLat = Math.max(37.01, bounds.minLat);
-  const maxLat = Math.min(40.99, bounds.maxLat);
-  const minLon = Math.max(-79.99, bounds.minLon);
-  const maxLon = Math.min(-74.01, bounds.maxLon);
+  const minLat = Math.max(MD_QUERY_BOUNDS.minLat, bounds.minLat);
+  const maxLat = Math.min(MD_QUERY_BOUNDS.maxLat, bounds.maxLat);
+  const minLon = Math.max(MD_QUERY_BOUNDS.minLon, bounds.minLon);
+  const maxLon = Math.min(MD_QUERY_BOUNDS.maxLon, bounds.maxLon);
   if (minLat >= maxLat || minLon >= maxLon) {
     st.company = [];
     st.publicPoints = [];
@@ -1438,6 +1441,7 @@ async function mapSelectAccount(st, account, panTo = true, county = "") {
       st.centerLat = data.parcel.lat;
       st.centerLon = data.parcel.lon;
       if (st.zoom < 15.8) st.zoom = 16.4;
+      mapClampCenter(st);
       mapScheduleViewport(st);
     }
     mapRenderInspector(st, data);

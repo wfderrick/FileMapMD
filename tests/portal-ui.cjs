@@ -134,6 +134,33 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 30));
   assert.notEqual(reopened,polygonClick);
   assert.equal(reopened.searchParams.get("county"),"charles");
   assert.equal(reopened.searchParams.get("counties"),"calvert,charles");
+  const view = map.eval("MD_VIEW_BOUNDS");
+  assert.ok(view.minLon <= -79.49, "camera must reach Garrett County");
+  assert.ok(view.maxLon >= -75.04, "camera must reach the Eastern Shore");
+  assert.ok(view.minLat <= 37.88, "camera must reach Southern Maryland");
+  assert.ok(view.maxLat >= 39.73, "camera must reach the Mason-Dixon line");
+  const western = map.eval("mapState");
+  for (const [lat, lon] of [[39.508,-79.380],[39.641,-78.762],[39.641,-77.720],[38.360,-75.075],[37.980,-76.500]]) {
+    western.centerLat = lat;
+    western.centerLon = lon;
+    western.zoom = 16.4;
+    map.mapClampCenter(western);
+    assert.equal(western.centerLat, lat);
+    assert.equal(western.centerLon, lon);
+  }
+  const zoomCanvas = map.document.querySelector(".mapCanvas");
+  zoomCanvas.getBoundingClientRect = () => ({left:0,top:0,width:800,height:600,right:800,bottom:600});
+  western.width = 800;
+  western.height = 600;
+  western.minZoom = 8;
+  western.maxZoom = 19;
+  western.centerLat = 39.45;
+  western.centerLon = -78.6;
+  western.zoom = 9.2;
+  const [garrettX, garrettY] = map.mapProject(western, -79.38, 39.508);
+  zoomCanvas.dispatchEvent(new map.WheelEvent("wheel",{clientX:garrettX,clientY:garrettY,deltaY:-120,bubbles:true,cancelable:true}));
+  assert.ok(western.zoom > 9.2, "wheel zoom toward Deep Creek must increase zoom");
+  assert.ok(western.centerLon < -78.8, "zoom toward Western Maryland must keep the camera west of the old clamp");
   map.close();
   for (const role of ["Reader","Engineer","Administrator"]) {
     const queries = [];
