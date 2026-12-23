@@ -440,13 +440,34 @@ function propertyPicker(el, initial) {
   select(initial);
   async function suggest() {
     const current=++lookup;
+    const q=field.value.trim();
     try {
-      const {items}=await request("properties?limit=10&q="+encodeURIComponent(field.value));
+      const [propsRes, countyRes]=await Promise.all([
+        request("properties?limit=8&q="+encodeURIComponent(q)),
+        !demo && q.length>=2 ? request("counties/search?q="+encodeURIComponent(q)).catch(()=>({items:[]})) : Promise.resolve({items:[]})
+      ]);
       if (lookup!==current) return;
+      const items=propsRes.items||[];
+      const existingKeys=new Set(items.map(p=>(p.county||"").toLowerCase()+"|"+(p.parcel_id||"").replace(/[\s.-]/g,"")));
+      const countyItems=(countyRes.items||[]).filter(c=>!existingKeys.has((c.county||"").toLowerCase()+"|"+(c.parcel_id||"").replace(/[\s.-]/g,"")));
       box.hidden=false;
-      box.innerHTML=items.map((p,index)=>'<button type="button" data-choice="'+index+'">'+esc(propLabel(p))+
-        '<small>'+esc(p.parcel_id||"Property #"+p.id)+'</small></button>').join("")||'<p>No properties found. Use “New property” to create one.</p>';
+      const propHtml=items.map((p,index)=>'<button type="button" data-choice="'+index+'">'+esc(propLabel(p))+
+        '<small>'+esc(p.parcel_id||"Property #"+p.id)+'</small></button>').join("");
+      const countyHtml=countyItems.map((c,index)=>'<button type="button" data-county-choice="'+index+'">'+esc(c.address||"Parcel "+c.parcel_id)+
+        '<small>'+esc([c.county,c.parcel_id,c.subdivision,c.lot&&"Lot "+c.lot,"adds automatically"].filter(Boolean).join(" · "))+'</small></button>').join("");
+      box.innerHTML=(propHtml+countyHtml)||'<p>No properties or county parcels found. Use “New property” to create one.</p>';
       $$("[data-choice]",box).forEach(btn=>btn.onclick=()=>select(items[+btn.dataset.choice]));
+      $$("[data-county-choice]",box).forEach(btn=>btn.onclick=async()=>{
+        const c=countyItems[+btn.dataset.countyChoice];
+        btn.disabled=true;
+        try {
+          const saved=await request("properties/ensure-county",{county:c.county_slug,account:c.parcel_id});
+          select(saved);
+        } catch(err) {
+          btn.disabled=false;
+          toast(err.message);
+        }
+      });
     } catch(e){if(current===lookup){box.hidden=false;box.textContent=e.message;}}
   }
   field.oninput=()=>{
@@ -474,7 +495,7 @@ let pickerNumber=0;
 function pickerMarkup() {
   const id="addressSearch"+(++pickerNumber);
   return '<div class="propLabel"><label for="'+id+'">Property</label><button type="button" class="text" data-newprop>'+
-    icon("plus")+'New property</button></div><div class="picker"><input id="'+id+'" autocomplete="off" maxlength="300" placeholder="Search properties or leave unassigned">'+
+    icon("plus")+'New property</button></div><div class="picker"><input id="'+id+'" autocomplete="off" maxlength="300" placeholder="Search properties or county parcels…">'+
     '<button type="button" class="icon" aria-label="Unassign property">'+icon("x")+'</button><div class="suggestions" hidden></div></div>';
 }
 function metadata(d={}) {

@@ -353,6 +353,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/counties":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json({"items": hub.statuses()})
+        elif path == "/api/counties/search":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json({"items": hub.search_quick(params.get("q", ""), limit=6)})
         elif path == "/api/saved-searches":
             self.json(workflows.list_saved_searches(db))
         elif path == "/api/watchlists":
@@ -381,6 +384,15 @@ class Handler(BaseHTTPRequestHandler):
             data = service.background_bytes(params.get("county", "calvert"))
             self._send_bytes(200, "application/octet-stream", data,
                              cache="private, max-age=300", compressible=True)
+        elif path == "/api/map/gis-layer":
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json(service.gis_layer(params))
+        elif match := re.fullmatch(r"/api/map/overlay-meta/(flood|wetlands|contours|easements)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            data, mime = service.overlay_meta(match[1], int(match[2]), int(match[3]), int(match[4]), cache_only=params.get("offline") == "1")
+            self.headers_for(200, mime, len(data), cache="private, max-age=604800")
+            self.end_headers()
+            self.wfile.write(data)
         elif match := re.fullmatch(r"/api/map/overlay/(flood|wetlands|contours|easements)/([1-9]?\d)/(\d{1,7})/(\d{1,7})", path):
             service = self.server.map if db is self.server.library else self.server.sample_map
             data, mime = service.overlay_tile(match[1], int(match[2]), int(match[3]), int(match[4]), cache_only=params.get("offline") == "1")
@@ -431,6 +443,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json(health.relationships(db, params))
         elif match := re.fullmatch(r"/api/properties/([1-9]\d{0,17})/history", path):
             self.json(organization.property_history(db, int(match[1]), params))
+        elif path == "/api/matches/settings":
+            self.json(matching.get_settings(db))
+        elif path == "/api/matches/groups":
+            self.json(matching.unassigned_groups(db, params))
+        elif path == "/api/matches/county":
+            self.json(matching.county_queue(db, params))
         elif path == "/api/matches":
             self.json(matching.queue(db, params))
         elif path == "/api/documents":
@@ -556,13 +574,18 @@ class Handler(BaseHTTPRequestHandler):
             self.json(workflows.add_subdivision_alias(db, meta), 201)
         elif match := re.fullmatch(r"/api/subdivision-aliases/([1-9]\d{0,17})/delete", path):
             self.json(workflows.delete_subdivision_alias(db, int(match[1])))
-        elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/(refresh|polygons|cancel)", path):
+        elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/(refresh|polygons|overlays|cancel)", path):
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             directory = hub.get(match[1])
-            if match[2] in ("refresh", "polygons"):
+            if match[2] in ("refresh", "polygons", "overlays"):
                 if (self.server.map if db is self.server.library else self.server.sample_map).offline:
                     raise AppError("Switch off cache-only mode before refreshing county data.", 409)
-                self.json(directory.start_polygons() if match[2] == "polygons" else directory.start(), 202)
+                if match[2] == "polygons":
+                    self.json(directory.start_polygons(), 202)
+                elif match[2] == "overlays":
+                    self.json(directory.start_gis_overlays(), 202)
+                else:
+                    self.json(directory.start(), 202)
             else:
                 directory.stop.set()
                 self.json(directory.status())
@@ -613,10 +636,44 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(worker.configure(int(match[1]), meta))
             else:
                 self.json(worker.command(int(match[1]), match[2]))
+        elif path == "/api/matches/settings":
+            self.json(matching.save_settings(db, meta))
+        elif path == "/api/matches/groups/assign":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json(matching.assign_group(
+                db, hub, meta.get("mode"), meta.get("group_key"),
+                property_id=meta.get("property_id"),
+                county_slug=meta.get("county", ""),
+                account=meta.get("account", ""),
+            ))
+        elif path == "/api/matches/county/bulk":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json(matching.decide_county_many(db, hub, meta.get("items"), meta.get("action")))
+        elif path == "/api/matches/county/accept-high":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json(matching.accept_high_county(db, hub))
+        elif path == "/api/matches/county/scan":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json(matching.suggest_from_counties(db, hub))
+        elif path == "/api/matches/county":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json(matching.decide_county(db, hub, meta.get("document_id"), meta.get("county_slug"), meta.get("parcel_id"), meta.get("action")))
         elif path == "/api/matches/bulk":
             self.json(matching.decide_many(db, meta.get("items"), meta.get("action")))
         elif path == "/api/matches":
             self.json(matching.decide(db, meta.get("document_id"), meta.get("property_id"), meta.get("action")))
+        elif path == "/api/properties/ensure-county":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            slug = (meta.get("county") or "calvert").strip().lower()
+            if slug not in maryland.COUNTIES:
+                raise AppError("Unknown Maryland county.")
+            self.json(hub.get(slug).ensure_property(meta.get("account", ""), extra=meta))
+        elif match := re.fullmatch(r"/api/documents/([1-9]\d{0,17})/assign-parcel", path):
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            slug = (meta.get("county") or "calvert").strip().lower()
+            if slug not in maryland.COUNTIES:
+                raise AppError("Unknown Maryland county.")
+            self.json(matching.assign_document_to_parcel(db, hub, int(match[1]), slug, meta.get("account", ""), extra=meta))
         elif path == "/api/folders/preview":
             self.json(self.server.folders.preview())
         elif path == "/api/folders/apply":

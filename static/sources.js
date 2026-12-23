@@ -96,6 +96,93 @@ function reviewRow(row) {
     '<button class="primary" data-decision="accept">'+icon("check")+'Assign</button></div></article>';
 }
 
+let groupMode="folder";
+function countyReviewRow(row) {
+  const path=demo?row.source_path.split(/[\\/]/).slice(-3).join(" / "):row.source_path;
+  const label=row.address||"Parcel "+row.parcel_id;
+  const meta=[row.county,row.parcel_id,row.subdivision,row.lot&&"Lot "+row.lot].filter(Boolean).join(" · ");
+  return '<article class="reviewRow countyReviewRow" data-county-doc="'+row.document_id+'" data-county-slug="'+esc(row.county_slug)+'" data-parcel-id="'+esc(row.parcel_id)+'">'+
+    '<div class="reviewFile"><input type="checkbox" data-county-pick aria-label="Select '+esc(row.title+" for "+label)+'"><div><button class="text" data-doc="'+row.document_id+'">'+icon("file")+esc(row.title)+'</button><small>'+esc(path)+'</small></div></div>'+
+    '<div><a class="address" href="#map/'+esc(row.county_slug)+'/'+esc(row.parcel_id)+'"><strong>'+esc(label)+'</strong></a>'+
+    '<small>'+esc(meta)+' · '+esc(row.reason)+'</small></div>'+
+    '<span class="tag '+(row.confidence==="High"?"t0":"t4")+'">'+esc(row.confidence)+' · County</span>'+
+    '<div class="reviewTools"><button class="secondary" data-county-decision="dismiss">Dismiss</button>'+
+    '<button class="primary" data-county-decision="accept">'+icon("check")+'Assign</button></div></article>';
+}
+function autoAssignPanel(settings={}) {
+  if(demo) return "";
+  return `<details class="autoAssignBox"${settings.auto_assign_exact||settings.auto_assign_project?" open":""}>
+    <summary>Auto-assign rules (optional)</summary>
+    <div class="autoAssignOpts">
+      <label><input type="checkbox" data-auto-setting="auto_assign_exact"${settings.auto_assign_exact?" checked":""}>Auto-assign exact MD tax accounts (e.g. 05-01-100001)</label>
+      <label><input type="checkbox" data-auto-setting="auto_assign_project"${settings.auto_assign_project?" checked":""}>Auto-assign files sharing a confirmed project number</label>
+    </div>
+  </details>`;
+}
+function countyBulkControls(total) {
+  return `<div class="bulkTools">
+    <label><input type="checkbox" data-county-page-all> Select page</label>
+    <span role="status" id="countySelCount">0 selected</span>
+    <button type="button" class="secondary" data-county-bulk="dismiss" disabled>Dismiss selected</button>
+    <button type="button" class="primary" data-county-bulk="accept" disabled>${icon("check")}Assign selected</button>
+    ${demo?"":`<button type="button" class="secondary" data-county-accept-high>${icon("check")}Assign all High</button>`}
+  </div>`;
+}
+function updateCountySelection(body, target) {
+  const all=$("[data-county-page-all]",body);
+  if(!all) return;
+  const boxes=$$("[data-county-pick]",body);
+  if(target===all) boxes.forEach(b=>b.checked=all.checked);
+  const selected=boxes.filter(b=>b.checked);
+  all.checked=selected.length>0 && selected.length===boxes.length;
+  all.indeterminate=selected.length>0 && !all.checked;
+  const conflict=new Set(selected.map(b=>b.closest("[data-county-doc]").dataset.countyDoc)).size!==selected.length;
+  const label=$("#countySelCount",body);
+  if(label) label.textContent=conflict?"Choose one parcel per file":selected.length+" selected";
+  $$("[data-county-bulk]",body).forEach(b=>b.disabled=!selected.length||(conflict&&b.dataset.countyBulk==="accept"));
+}
+function openGroupAssignDialog(mode, groupKey, count) {
+  const dlg=modal("Assign "+count+(count===1?" file":" files"),
+    `<div class="detail">
+      <p>Link every unassigned file in <b>${esc(groupKey)}</b> to one property or county parcel. If you pick a county parcel not yet in Properties, Sitefile creates it automatically.</p>
+      <div class="mapAssignBar"><input type="search" data-grp-q placeholder="Search properties or county parcels…" maxlength="160"></div>
+      <div data-grp-list class="mapDocs"><p class="mapMuted">Type an address, subdivision, lot, or tax account…</p></div>
+    </div>`);
+  const inputEl=$("[data-grp-q]",dlg), list=$("[data-grp-list]",dlg);
+  let timer, seq=0;
+  async function search() {
+    const cur=++seq, q=inputEl.value.trim();
+    try {
+      const [propsRes, countyRes]=await Promise.all([
+        request("properties?limit=8&q="+encodeURIComponent(q)),
+        !demo && q.length>=2 ? request("counties/search?q="+encodeURIComponent(q)).catch(()=>({items:[]})) : Promise.resolve({items:[]})
+      ]);
+      if(cur!==seq||!dlg.open) return;
+      const props=propsRes.items||[], counties=countyRes.items||[];
+      if(!props.length&&!counties.length){list.innerHTML='<p class="mapMuted">No matching properties or county parcels.</p>';return;}
+      list.innerHTML=props.map((p,i)=>`<button type="button" class="mapDocRow" data-gp="${i}"><span class="mapDocBadge">PROP</span><span class="mapDocText"><strong>${esc(propLabel(p))}</strong><small>${esc(p.parcel_id||"Property #"+p.id)}</small></span>${icon("plus")}</button>`).join("")+
+        counties.map((c,i)=>`<button type="button" class="mapDocRow" data-gc="${i}"><span class="mapDocBadge">MD</span><span class="mapDocText"><strong>${esc(c.address||"Parcel "+c.parcel_id)}</strong><small>${esc([c.county,c.parcel_id,c.subdivision,c.lot&&"Lot "+c.lot,"adds automatically"].filter(Boolean).join(" · "))}</small></span>${icon("plus")}</button>`).join("");
+      $$("[data-gp]",list).forEach(b=>b.onclick=async()=>{
+        b.disabled=true;
+        try {
+          const res=await request("matches/groups/assign",{mode,group_key:groupKey,property_id:props[+b.dataset.gp].id});
+          dlg.close();toast(`Assigned ${res.count} files`);loadSources();
+        } catch(err){b.disabled=false;toast(err.message);}
+      });
+      $$("[data-gc]",list).forEach(b=>b.onclick=async()=>{
+        const c=counties[+b.dataset.gc];b.disabled=true;
+        try {
+          const res=await request("matches/groups/assign",{mode,group_key:groupKey,county:c.county_slug,account:c.parcel_id});
+          dlg.close();toast(`Assigned ${res.count} files`);loadSources();
+        } catch(err){b.disabled=false;toast(err.message);}
+      });
+    } catch(err){if(cur===seq&&dlg.open)list.innerHTML=`<p class="error">${esc(err.message)}</p>`;}
+  }
+  inputEl.oninput=()=>{clearTimeout(timer);timer=setTimeout(search,170);};
+  search();
+  inputEl.focus();
+}
+
 async function fetchSourcesCached(force=false) {
   const now=Date.now();
   if(!force && sourcesFetchedAt && now-sourcesFetchedAt<5000) {
@@ -115,17 +202,17 @@ async function loadSources(force=false) {
   clearTimeout(sourceTimer);
   const key=++sourceRequest, review=location.hash==="#review", target=$("#sourceBody");
   try {
-    const [status, queue] = await Promise.all([
-      fetchSourcesCached(force), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):""))
+    const [status, queue, countyQueue, matchSettings, groups] = await Promise.all([
+      fetchSourcesCached(force), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")), request("matches/county?limit="+(review?20:1)+"&page=1"+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]})), review?request("matches/settings").catch(()=>({})):Promise.resolve({}), review?request("matches/groups?limit=15&mode="+groupMode+(reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]})):Promise.resolve({total:0,items:[]})
     ]);
     if(section!=="sources"||key!==sourceRequest||!target.isConnected)return;
     currentSources=status.items;
     if(review&&reviewPage>1&&!queue.items.length){reviewPage--;return loadSources();}
-    $("#matchCount").textContent=queue.total.toLocaleString();
+    $("#matchCount").textContent=(queue.total+(countyQueue.total||0)).toLocaleString();
     $("#sourceCount").textContent=status.items.length.toLocaleString();
     $("#backend").textContent=(status.backend==="sqlite"?"SQLite":"PostgreSQL")+
       (status.embedded?" · Built-in worker":" · External worker mode");
-    const markup=review?renderReview(queue):renderSources(status.items);
+    const markup=review?renderReview(queue,countyQueue,matchSettings,groups):renderSources(status.items);
     if(target.innerHTML!==markup) {
       const focused=document.activeElement;
       const root=focused.closest("[data-id]")?.dataset.id, cmd=focused.dataset.command;
@@ -137,14 +224,17 @@ async function loadSources(force=false) {
     if(key===sourceRequest) target.innerHTML='<div class="empty"><p>'+esc(e.message)+'</p><button data-refresh class="secondary">Retry</button></div>';
   }
 }
-function renderReview(queue) {
-  if (!queue.total) return reviewFilterBar()+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2>'+
-    '<p>Create properties, then scan your sources to find matching addresses, parcel IDs, and project numbers.</p>'+
-    '<a class="secondary" href="#properties">View properties</a></div>';
+function renderReview(queue, countyQueue={total:0,items:[]}, matchSettings={}, groups={total:0,items:[]}) {
+  const gTotal=groups.total||0;
+  const groupsBlock=`<div class="countyReviewBlock"><div class="groupHead"><h3>Assign unmatched by ${groupMode==="project"?"project":"folder"} (${gTotal.toLocaleString()})</h3><div class="groupSwitch"><button type="button" data-group-mode="folder" aria-pressed="${groupMode==="folder"}">Folders</button><button type="button" data-group-mode="project" aria-pressed="${groupMode==="project"}">Projects</button></div></div>${gTotal?`<div class="reviewRows">${groups.items.map(g=>`<article class="reviewRow" data-group-key="${esc(g.group_key)}" data-group-count="${g.count}"><div class="reviewFile"><div><strong>${esc(g.label)}</strong><small>${esc(g.sample_files.join(" · "))}</small></div></div><div><small>${plural(g.count,"unassigned file")}</small></div><span></span><div class="reviewTools"><button type="button" class="primary" data-group-assign>${icon("plus")}Assign all…</button></div></article>`).join("")}</div>`:`<p class="scanCaption">No unassigned ${groupMode==="project"?"projects":"folders"} found.</p>`}</div>`;
+  const cTotal=countyQueue.total||0;
+  if (!queue.total && !cTotal && !gTotal) return reviewFilterBar()+autoAssignPanel(matchSettings)+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2><p>Scan your sources or click <b>Scan county records</b> to match unassigned files directly against downloaded Maryland counties — assigning automatically creates the property.</p><a class="secondary" href="#map">Open map</a></div>';
+
+
   return '<p class="scanCaption">Review the evidence before assigning a file. Dismissing a suggestion keeps the document unassigned.</p>'+
-    reviewFilterBar()+bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>'+
-    (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+
-      '<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"");
+    reviewFilterBar()+autoAssignPanel(matchSettings)+(queue.total?bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>':"")+
+
+    (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+'<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"")+(cTotal?`<div class="countyReviewBlock"><h3>County parcel suggestions (${cTotal.toLocaleString()})</h3><p class="scanCaption">Assigning creates the property record automatically if it isn’t already in Properties.</p>${countyBulkControls(cTotal)}<div class="reviewRows">${countyQueue.items.map(countyReviewRow).join("")}</div></div>`:"")+groupsBlock;
 }
 function renderSources(items) {
   if(!items.length)return '<div class="empty"><span class="tile">'+icon("server")+'</span><h2>Connect your first project folder</h2>'+
@@ -177,11 +267,22 @@ async function sourcesPage() {
   if(pdf)return pdfPage(page);
   if(pilot)return pilotPage(page);
   if(health)return healthPage(page);
-  if(review)page.onchange=e=>{
+  if(review)page.onchange=async e=>{
     if(e.target.dataset.rf){
       reviewFilter[e.target.dataset.rf]=e.target.value;
       reviewPage=1;
       return loadSources();
+    }
+    if(e.target.dataset.autoSetting){
+      const key=e.target.dataset.autoSetting;
+      try {
+        await request("matches/settings",{[key]:e.target.checked});
+        toast("Auto-assign setting saved");
+      } catch(err){e.target.checked=!e.target.checked;toast(err.message);}
+      return;
+    }
+    if(e.target.dataset.countyPick!==undefined || e.target.dataset.countyPageAll!==undefined){
+      return updateCountySelection(page,e.target);
     }
     updateSelection(page,e.target);
   };
@@ -205,6 +306,55 @@ async function sourcesPage() {
       btn.disabled=true;
       try {await request("sources/"+source.id+"/"+data.command,{});sourcesFetchedAt=0;await loadSources(true);}
       catch(err){toast(err.message);}finally{btn.disabled=false;}
+    }
+    if(data.groupMode){groupMode=data.groupMode;return loadSources();}
+    if("groupAssign" in data){
+      const row=btn.closest("[data-group-key]");
+      return openGroupAssignDialog(groupMode,row.dataset.groupKey,Number(row.dataset.groupCount));
+    }
+    if(data.countyBulk){
+      const rows=$$("[data-county-pick]:checked").map(b=>b.closest("[data-county-doc]"));
+      const items=rows.map(r=>({document_id:Number(r.dataset.countyDoc),county_slug:r.dataset.countySlug,parcel_id:r.dataset.parcelId}));
+      btn.disabled=true;
+      try {
+        const res=await request("matches/county/bulk",{items,action:data.countyBulk});
+        toast(`${res.count} county suggestions ${data.countyBulk==="accept"?"assigned":"dismissed"}`);
+      } catch(err){toast(err.message);}
+      finally{btn.disabled=false;}
+      return loadSources();
+    }
+    if("countyAcceptHigh" in data){
+      btn.disabled=true;
+      try {
+        const res=await request("matches/county/accept-high",{});
+        toast(res.count?`Assigned ${res.count} High-confidence matches`:"No unambiguous High-confidence county matches pending.");
+      } catch(err){toast(err.message);}
+      finally{btn.disabled=false;}
+      return loadSources();
+    }
+    if("scanCounties" in data){
+      btn.disabled=true;
+      try {
+        const res=await request("matches/county/scan",{});
+        const autoNote=res.auto_assigned?` · ${res.auto_assigned} auto-assigned`:"";
+        toast(res.counties||res.auto_assigned?`Scanned ${res.scanned} files · ${res.found} suggestions${autoNote}`:"Download a Maryland county on the Map first.");
+      } catch(err){toast(err.message);}
+      finally{btn.disabled=false;}
+      return loadSources();
+    }
+    if(data.countyDecision){
+      const row=btn.closest("[data-county-doc]");
+      $$("button",row).forEach(b=>b.disabled=true);
+      try {
+        await request("matches/county",{
+          document_id:Number(row.dataset.countyDoc),
+          county_slug:row.dataset.countySlug,
+          parcel_id:row.dataset.parcelId,
+          action:data.countyDecision,
+        });
+        toast(data.countyDecision==="accept"?"Assigned (property ready)":"Suggestion dismissed");
+      } catch(err){toast(err.message);}
+      return loadSources();
     }
     if(data.decision){
       const row=btn.closest("[data-document]");
@@ -259,5 +409,6 @@ function reviewFilterBar() {
       ${currentSources.map(s=>`<option value="${s.id}" ${String(reviewFilter.source_id)===String(s.id)?"selected":""}>${esc(s.name)}</option>`).join("")}
     </select>
     <input type="search" data-rf="q" value="${esc(reviewFilter.q)}" placeholder="Filter by filename, address, subdivision, or project…" maxlength="160">
+    ${demo?"":`<button type="button" class="secondary" data-scan-counties>${icon("search")}Scan county records</button>`}
   </div>`;
 }

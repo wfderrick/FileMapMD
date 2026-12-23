@@ -32,6 +32,10 @@ MAX_NEIGHBORS = 100
 MAX_TILE_BYTES = 2 * 1024 * 1024
 MAX_PARCEL_BYTES = 4 * 1024 * 1024
 PARCEL_TILE_ZOOM = 15
+OVERLAY_META_GRID = 4
+OVERLAY_META_PX = 256 * OVERLAY_META_GRID
+MAX_OVERLAY_META_BYTES = 4 * 1024 * 1024
+OVERLAY_FORMATS = {"wetlands": "png8"}
 DEFAULT_CACHE_MB = 250
 PARCEL_QUERY_URL = "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query"
 TILE_BOUNDS = (36.5, 41.5, -80.5, -73.5)  # Broad Maryland / Chesapeake bounding box.
@@ -80,6 +84,21 @@ STATUS_LABELS = {
 }
 _CALVERT_COUNTIES = ("calvert", "calvert county")
 _MD_STATES = ("md", "maryland", "")
+
+
+def _ring_contains(lon: float, lat: float, ring) -> bool:
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > lat) != (yj > lat):
+            denom = yj - yi
+            if denom and lon < ((xj - xi) * (lat - yi)) / denom + xi:
+                inside = not inside
+        j = i
+    return inside
 
 
 def _distance_ft(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -152,6 +171,11 @@ def _sample_parcels():
                     "tax_map": f"{10 + (seq % 40):04d}",
                     "grid": f"{1 + (r % 24):04d}",
                     "parcel_no": f"{100 + seq:04d}",
+                    "plat_liber": str(10 + (seq % 20)),
+                    "plat_folio": str(1 + (seq % 90)),
+                    "deed_clerk": "KLP",
+                    "deed_liber": str(4000 + seq * 3),
+                    "deed_folio": str(10 + (seq % 450)),
                     "area": str(acres),
                     "measure": "A",
                     "acres": str(acres),
@@ -226,6 +250,11 @@ class _Snapshot:
                 "tax_map": raw.get("tax_map", ""),
                 "grid": raw.get("grid", ""),
                 "parcel_no": raw.get("parcel_no", ""),
+                "plat_liber": raw.get("plat_liber", ""),
+                "plat_folio": raw.get("plat_folio", ""),
+                "deed_clerk": raw.get("deed_clerk", ""),
+                "deed_liber": raw.get("deed_liber", ""),
+                "deed_folio": raw.get("deed_folio", ""),
                 "parsed_lot": lot_val,
                 "parsed_block": blk_val,
                 "parsed_section": sec_val,
@@ -394,6 +423,11 @@ class _SqlSnapshot:
             "tax_map": raw.get("tax_map", ""),
             "grid": raw.get("grid", ""),
             "parcel_no": raw.get("parcel_no", ""),
+            "plat_liber": raw.get("plat_liber", ""),
+            "plat_folio": raw.get("plat_folio", ""),
+            "deed_clerk": raw.get("deed_clerk", ""),
+            "deed_liber": raw.get("deed_liber", ""),
+            "deed_folio": raw.get("deed_folio", ""),
             "parsed_lot": plot or raw.get("lot", ""),
             "parsed_block": pblk or raw.get("block", ""),
             "parsed_section": psec or raw.get("section", ""),
@@ -880,6 +914,28 @@ def _default_cache_limit() -> int:
     return max(20, min(5000, mb)) * 1024 * 1024
 
 
+def _meta_tile_bounds(z: int, mx: int, my: int, grid: int = OVERLAY_META_GRID):
+    """Geographic bounds (minLat, maxLat, minLon, maxLon) covering a grid x grid block of tiles."""
+    x0, y0 = mx * grid, my * grid
+    n = 1 << z
+    min_lon = x0 / n * 360.0 - 180.0
+    max_lon = (x0 + grid) / n * 360.0 - 180.0
+    max_lat = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * y0 / n))))
+    min_lat = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * (y0 + grid) / n))))
+    return min_lat, max_lat, min_lon, max_lon
+
+
+def _meta_tile_bbox_3857(z: int, mx: int, my: int, grid: int = OVERLAY_META_GRID) -> str:
+    half = 20037508.342789244
+    n = 1 << z
+    size = (2.0 * half) / n
+    x0, y0 = mx * grid, my * grid
+    return (
+        f"{-half + x0 * size:.2f},{half - (y0 + grid) * size:.2f},"
+        f"{-half + (x0 + grid) * size:.2f},{half - y0 * size:.2f}"
+    )
+
+
 def _tile_bbox_3857(z: int, x: int, y: int) -> str:
     half = 20037508.342789244
     n = 1 << z
@@ -917,7 +973,11 @@ def _compact_polygon_features(raw_json: bytes):
         item = {"id": pan, "county": county_slug, "g": rings}
         if re.fullmatch(r"[0-9]{8,20}", acct):
             item["account_key"] = acct
-        for out_key, src_key in (("tax_map", "MAP"), ("grid", "GRID"), ("parcel_no", "PARCEL")):
+        for out_key, src_key in (
+            ("tax_map", "MAP"), ("grid", "GRID"), ("parcel_no", "PARCEL"),
+            ("plat_liber", "PLTLIBER"), ("plat_folio", "PLTFOLIO"),
+            ("deed_liber", "DR1LIBER"), ("deed_folio", "DR1FOLIO"),
+        ):
             val = str(props.get(src_key) or "").strip()
             if val:
                 item[out_key] = val[:40]
@@ -928,7 +988,7 @@ def _compact_polygon_features(raw_json: bytes):
 def _fetch_parcels(params: dict) -> list[dict]:
     query = urlencode({
         **params,
-        "outFields": "ACCTID,JURSCODE,MAP,GRID,PARCEL",
+        "outFields": "ACCTID,JURSCODE,MAP,GRID,PARCEL,PLTLIBER,PLTFOLIO,DR1LIBER,DR1FOLIO",
         "outSR": "4326",
         "returnGeometry": "true",
         "geometryPrecision": "6",
@@ -972,20 +1032,31 @@ def _sample_lot_polygon(rec: dict):
     return {
         "id": rec["parcel_id"], "county": "calvert", "g": [ring],
         "tax_map": rec.get("tax_map", ""), "grid": rec.get("grid", ""), "parcel_no": rec.get("parcel_no", ""),
+        "plat_liber": rec.get("plat_liber", ""), "plat_folio": rec.get("plat_folio", ""),
+        "deed_clerk": rec.get("deed_clerk", ""), "deed_liber": rec.get("deed_liber", ""),
+        "deed_folio": rec.get("deed_folio", ""),
     }
 
 
-def _fetch_tile(url: str, magic: bytes) -> bytes:
+def _fetch_tile(url: str, magic: bytes, *, max_bytes: int = MAX_TILE_BYTES, timeout: float = 10.0, retries: int = 1) -> bytes:
     req = Request(url, headers={
         "User-Agent": "Sitefile/0.9 (local civil engineering catalog)",
         "Accept": "image/png,image/jpeg,*/*;q=0.5",
     })
-    try:
-        with urlopen(req, timeout=8) as response:
-            data = response.read(MAX_TILE_BYTES + 1)
-    except (OSError, URLError) as exc:
-        raise AppError("Map imagery is unavailable offline. Switch to Plain view or retry later.", 502) from exc
-    if len(data) > MAX_TILE_BYTES or not data.startswith(magic):
+    last_exc = None
+    for attempt in range(retries + 1):
+        try:
+            with urlopen(req, timeout=timeout) as response:
+                data = response.read(max_bytes + 1)
+            last_exc = None
+            break
+        except (OSError, URLError) as exc:
+            last_exc = exc
+            if attempt < retries:
+                time.sleep(0.25 * (attempt + 1))
+    if last_exc is not None:
+        raise AppError("Map imagery is unavailable offline. Switch to Plain view or retry later.", 502) from last_exc
+    if len(data) > max_bytes or not data.startswith(magic):
         raise AppError("Unexpected map tile response.", 502)
     return data
 
@@ -1002,6 +1073,8 @@ class MapService:
         self.parcel_fetcher = parcel_fetcher or _fetch_parcels
         self.cache_limit_bytes = int(cache_limit_bytes) if cache_limit_bytes is not None else _default_cache_limit()
         self._lock = threading.Lock()
+        self._inflight_lock = threading.Lock()
+        self._inflight = {}
         self._write_count = 0
         self._cache_stats = None
         self._cache_stats_at = 0.0
@@ -1082,6 +1155,64 @@ class MapService:
             "downloaded": st["total"] > 0, **st,
         }]
 
+    def _singleflight_lock(self, key: str) -> threading.Lock:
+        with self._inflight_lock:
+            lock = self._inflight.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._inflight[key] = lock
+            return lock
+
+    def overlay_meta(self, layer: str, z: int, mx: int, my: int, *, cache_only=False):
+        """Return (png_bytes, 'image/png') for a 4x4 (1024x1024) GIS overlay meta-tile."""
+        spec = OVERLAY_LAYERS.get(layer)
+        if spec is None or not (8 <= z <= 19):
+            raise AppError("Invalid overlay layer or zoom level.", 404)
+        grid = OVERLAY_META_GRID
+        n = (1 << z) // grid
+        if not (0 <= mx < n and 0 <= my < n):
+            raise AppError("Invalid overlay coordinates.", 404)
+        min_lat, max_lat, min_lon, max_lon = _meta_tile_bounds(z, mx, my, grid)
+        b_min_lat, b_max_lat, b_min_lon, b_max_lon = TILE_BOUNDS
+        if max_lat < b_min_lat or min_lat > b_max_lat or max_lon < b_min_lon or min_lon > b_max_lon:
+            raise AppError("Overlays are limited to the Maryland region.", 403)
+        magic = b"\x89PNG\r\n\x1a\n"
+        cache_path = self.tile_dir / "overlays" / "meta" / layer / str(z) / str(mx) / f"{my}.png"
+        if self._usable(cache_path, cache_only):
+            try:
+                cached = cache_path.read_bytes()
+                if cached.startswith(magic):
+                    self._touch(cache_path)
+                    return cached, "image/png"
+            except OSError:
+                pass
+        self._require_online(cache_only)
+        flight_key = f"meta/{layer}/{z}/{mx}/{my}"
+        with self._singleflight_lock(flight_key):
+            if self._usable(cache_path, cache_only):
+                try:
+                    cached = cache_path.read_bytes()
+                    if cached.startswith(magic):
+                        self._touch(cache_path)
+                        return cached, "image/png"
+                except OSError:
+                    pass
+            fmt = OVERLAY_FORMATS.get(layer, "png32")
+            url = (
+                spec[0]
+                .format(bbox=_meta_tile_bbox_3857(z, mx, my, grid))
+                .replace("size=256,256", f"size={OVERLAY_META_PX},{OVERLAY_META_PX}")
+                .replace("format=png32", f"format={fmt}")
+            )
+            if self.tile_fetcher is _fetch_tile:
+                data = _fetch_tile(url, magic, max_bytes=MAX_OVERLAY_META_BYTES, timeout=15.0, retries=1)
+            else:
+                data = self.tile_fetcher(url, magic)
+            if len(data) > MAX_OVERLAY_META_BYTES or not data.startswith(magic):
+                raise AppError("Unexpected overlay tile response.", 502)
+            self._safe_write(cache_path, data)
+            return data, "image/png"
+
     def overlay_tile(self, layer: str, z: int, x: int, y: int, *, cache_only=False):
         """Return (png_bytes, 'image/png') for a cached transparent MD/FEMA GIS overlay tile."""
         spec = OVERLAY_LAYERS.get(layer)
@@ -1097,10 +1228,13 @@ class MapService:
         magic = b"\x89PNG\r\n\x1a\n"
         cache_path = self.tile_dir / "overlays" / "v2" / layer / str(z) / str(x) / f"{y}.png"
         if self._usable(cache_path, cache_only):
-            data = cache_path.read_bytes()
-            if data.startswith(magic):
-                self._touch(cache_path)
-                return data, "image/png"
+            try:
+                cached = cache_path.read_bytes()
+                if cached.startswith(magic):
+                    self._touch(cache_path)
+                    return cached, "image/png"
+            except OSError:
+                pass
         url = spec[0].format(bbox=_tile_bbox_3857(z, x, y))
         self._require_online(cache_only)
         data = self.tile_fetcher(url, magic)
@@ -1153,15 +1287,15 @@ class MapService:
                     yield full, layer, st.st_size, st.st_atime
 
     def prune_cache(self, max_bytes: int | None = None):
-        """Evict oldest cached tiles/polygons when total size exceeds the cap."""
+        """Evict least-recently-used cached tiles/polygons when over the cap."""
         cap = self.cache_limit_bytes if max_bytes is None else max_bytes
         entries = list(self._iter_cache_files())
         total = sum(size for _, _, size, _ in entries)
         if total <= cap:
             return 0
-        entries.sort(key=lambda item: item[3])  # oldest mtime first
+        entries.sort(key=lambda item: item[3])
         removed = 0
-        for full, _, size, _ in entries:
+        for full, _layer, size, _atime in entries:
             if total <= cap:
                 break
             try:
@@ -1170,7 +1304,9 @@ class MapService:
                 removed += 1
             except OSError:
                 continue
-        self._cache_stats = None
+        if removed:
+            with self._lock:
+                self._cache_stats = None
         return removed
 
     def cache_status(self):
@@ -1180,7 +1316,7 @@ class MapService:
                 return {**self._cache_stats, "offline": self.offline, "forced": self.force_offline}
         counts = {k: {"files": 0, "bytes": 0} for k in CACHE_LAYERS}
         total_files = total_bytes = 0
-        for _, layer, size, _ in self._iter_cache_files():
+        for _full, layer, size, _atime in self._iter_cache_files():
             counts[layer]["files"] += 1
             counts[layer]["bytes"] += size
             total_files += 1
@@ -1199,7 +1335,7 @@ class MapService:
 
     def clear_cache(self):
         removed = 0
-        for full, _, _, _ in list(self._iter_cache_files()):
+        for full, _layer, _size, _atime in list(self._iter_cache_files()):
             try:
                 os.unlink(full)
                 removed += 1
@@ -1233,10 +1369,13 @@ class MapService:
         url_tmpl, mime, ext, magic = spec
         cache_path = self.tile_dir / layer / str(z) / str(x) / f"{y}.{ext}"
         if self._usable(cache_path, cache_only):
-            data = cache_path.read_bytes()
-            if data.startswith(magic):
-                self._touch(cache_path)
-                return data, mime
+            try:
+                cached = cache_path.read_bytes()
+                if cached.startswith(magic):
+                    self._touch(cache_path)
+                    return cached, mime
+            except OSError:
+                pass
         url = url_tmpl.format(z=z, x=x, y=y)
         self._require_online(cache_only)
         data = self.tile_fetcher(url, magic)
@@ -1244,6 +1383,120 @@ class MapService:
             raise AppError("Unexpected map tile response.", 502)
         self._safe_write(cache_path, data)
         return data, mime
+
+    def gis_layer(self, params):
+        """Return local vector GIS overlay polygons overlapping viewport, plus uncovered counties."""
+        layer = (params.get("layer") or "").strip().lower()
+        if layer not in maryland.LOCAL_GIS_LAYERS:
+            raise AppError("Unknown local GIS overlay layer.", 404)
+        if self.directory.demo:
+            return {"layer": layer, "covered": [], "uncovered": [], "saved_at": {}, "items": [], "truncated": False}
+        slugs = self._parse_counties(params)
+        min_lat = _float_param(params, "minLat", 36.5, 41.5)
+        max_lat = _float_param(params, "maxLat", 36.5, 41.5)
+        min_lon = _float_param(params, "minLon", -80.5, -73.5)
+        max_lon = _float_param(params, "maxLon", -80.5, -73.5)
+        if min_lat > max_lat or min_lon > max_lon:
+            raise AppError("Invalid map bounds.")
+        cap = 1500
+        covered = []
+        uncovered = []
+        saved_at = {}
+        items = []
+        truncated = False
+        for slug in slugs:
+            b = maryland.COUNTIES[slug]["bounds"]
+            if max_lat < b["minLat"] or min_lat > b["maxLat"] or max_lon < b["minLon"] or min_lon > b["maxLon"]:
+                continue
+            d = self._directory_for(slug)
+            if not d.path.exists():
+                uncovered.append(slug)
+                continue
+            try:
+                with closing(sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+                    has_info = conn.execute("SELECT 1 FROM sqlite_master WHERE name='gis_info'").fetchone()
+                    if not has_info:
+                        uncovered.append(slug)
+                        continue
+                    info = conn.execute("SELECT total, refreshed, counts FROM gis_info LIMIT 1").fetchone()
+                    if not info or not info[0]:
+                        uncovered.append(slug)
+                        continue
+                    try:
+                        counts = json.loads(info[2] or "{}")
+                    except ValueError:
+                        counts = {}
+                    if not counts.get(layer):
+                        uncovered.append(slug)
+                        continue
+                    covered.append(slug)
+                    saved_at[slug] = (info[1] or "")[:10]
+                    remaining = cap - len(items)
+                    if remaining <= 0:
+                        truncated = True
+                        continue
+                    extra_where = " AND NOT (f.kind='X' AND f.label NOT LIKE '%0.2%')" if layer == "flood" else ""
+                    rows = conn.execute(
+                        "SELECT f.kind, f.label, f.geom FROM gis_rtree r "
+                        "JOIN gis_features f ON f.rowid=r.id "
+                        f"WHERE f.layer=?{extra_where} "
+                        "AND r.max_lon>=? AND r.min_lon<=? AND r.max_lat>=? AND r.min_lat<=? "
+                        "ORDER BY (r.max_lon-r.min_lon)*(r.max_lat-r.min_lat) DESC LIMIT ?",
+                        (layer, min_lon, max_lon, min_lat, max_lat, remaining + 1),
+                    ).fetchall()
+                    if len(rows) > remaining:
+                        truncated = True
+                        rows = rows[:remaining]
+                    for kind, flabel, blob in rows:
+                        rings = json.loads(zlib.decompress(blob).decode("ascii"))
+                        items.append({"c": slug, "k": kind, "l": flabel, "g": rings})
+            except (OSError, sqlite3.Error, ValueError, zlib.error):
+                uncovered.append(slug)
+                continue
+        return {
+            "layer": layer,
+            "covered": covered,
+            "uncovered": uncovered,
+            "saved_at": saved_at,
+            "items": items,
+            "truncated": truncated,
+        }
+
+    def _local_gis_hits(self, slug: str, lat, lon):
+        if self.directory.demo or lat in ("", None) or lon in ("", None):
+            return None
+        d = self._directory_for(slug)
+        if not d.path.exists():
+            return None
+        try:
+            clat, clon = float(lat), float(lon)
+            with closing(sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+                if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='gis_info'").fetchone():
+                    return None
+                info = conn.execute("SELECT total, refreshed FROM gis_info LIMIT 1").fetchone()
+                if not info or not info[0]:
+                    return None
+                pad = 0.0001
+                rows = conn.execute(
+                    "SELECT f.layer, f.kind, f.label, f.geom FROM gis_rtree r "
+                    "JOIN gis_features f ON f.rowid=r.id "
+                    "WHERE r.max_lon>=? AND r.min_lon<=? AND r.max_lat>=? AND r.min_lat<=? LIMIT 120",
+                    (clon - pad, clon + pad, clat - pad, clat + pad),
+                )
+                hits = {"flood": [], "wetlands": [], "easements": [], "saved_at": (info[1] or "")[:10]}
+                seen = set()
+                for layer, kind, flabel, blob in rows:
+                    if layer not in hits:
+                        continue
+                    rings = json.loads(zlib.decompress(blob).decode("ascii"))
+                    if any(_ring_contains(clon, clat, ring) for ring in rings):
+                        key = (layer, flabel)
+                        if key not in seen:
+                            seen.add(key)
+                            hits[layer].append({"kind": kind, "label": flabel})
+                return hits
+        except (OSError, sqlite3.Error, ValueError, TypeError, zlib.error):
+            return None
 
     def _local_polygons_for_bbox(self, min_lon, max_lon, min_lat, max_lat):
         """Read polygons from local county SQLite DBs overlapping bbox, tracking uncovered counties."""
@@ -1331,11 +1584,11 @@ class MapService:
         remote_items = None
         if self._usable(cache_path, cache_only):
             try:
-                data = json.loads(cache_path.read_text(encoding="utf8"))
+                data = json.loads(cache_path.read_text("utf8"))
                 if isinstance(data, list):
                     self._touch(cache_path)
                     remote_items = data
-            except (ValueError, OSError):
+            except (OSError, ValueError):
                 pass
         if remote_items is None:
             if covered and (self.offline or cache_only):
@@ -1388,11 +1641,11 @@ class MapService:
         cache_path = self.tile_dir / "shapes" / f"{slug}-{re.sub(r'[^0-9A-Za-z-]', '', pan)}.json"
         if self._usable(cache_path, cache_only):
             try:
-                data = json.loads(cache_path.read_text(encoding="utf8"))
-                self._touch(cache_path)
+                data = json.loads(cache_path.read_text("utf8"))
                 if cache_only or "tax_map" in data:
+                    self._touch(cache_path)
                     return data
-            except (ValueError, OSError):
+            except (OSError, ValueError):
                 pass
         self._require_online(cache_only)
         snapshot = self._get_county_snapshot(slug)
@@ -1409,8 +1662,8 @@ class MapService:
                       (item.get("account_key") == acctid if item.get("account_key") else item["id"] == pan)), None)
         if shape:
             shape = dict(shape, id=pan, county=slug)
-            for key in ("tax_map", "grid", "parcel_no"):
-                shape.setdefault(key, "")
+            for fk in ("tax_map", "grid", "parcel_no", "plat_liber", "plat_folio", "deed_liber", "deed_folio"):
+                shape.setdefault(fk, "")
             self._safe_write(cache_path, json.dumps(shape, separators=(",", ":")).encode("utf8"))
         return shape
 
@@ -1634,12 +1887,16 @@ class MapService:
                 """, pids)
                 pending_items = [dict(r) for r in m_rows]
         return {
-            "parcel": {k: rec.get(k, "") for k in (
-                "parcel_id", "county_slug", "county", "account_key", "address", "unit", "city", "state", "zip",
-                "lot", "block", "section", "plat", "tax_map", "grid", "parcel_no",
-                "parsed_lot", "parsed_block", "parsed_section",
-                "parsed_plat", "subdivision_name", "subdivision_code", "acres", "legal", "lat", "lon",
-            )},
+            "parcel": {
+                **{k: rec.get(k, "") for k in (
+                    "parcel_id", "county_slug", "county", "account_key", "address", "unit", "city", "state", "zip",
+                    "lot", "block", "section", "plat", "tax_map", "grid", "parcel_no",
+                    "plat_liber", "plat_folio", "deed_clerk", "deed_liber", "deed_folio",
+                    "parsed_lot", "parsed_block", "parsed_section",
+                    "parsed_plat", "subdivision_name", "subdivision_code", "acres", "legal", "lat", "lon",
+                )},
+                "plats_cid": maryland.COUNTIES.get(rec.get("county_slug", "calvert"), maryland.COUNTIES["calvert"])["plats_cid"],
+            },
             "status": info["status"] if info else "none",
             "status_label": info["status_detail"] if info else STATUS_LABELS["none"],
             "summary": info or {
@@ -1649,6 +1906,7 @@ class MapService:
             "properties": company_props,
             "documents": documents,
             "pending_matches": pending_items,
+            "gis_hits": self._local_gis_hits(rec.get("county_slug", "calvert"), rec.get("lat"), rec.get("lon")),
             "radius_ft": radius_ft,
             "demo": self.directory.demo,
             "refreshed": snap.refreshed,

@@ -67,10 +67,13 @@ function showCounty(p,status) {
     <h3>Calvert County · Maryland</h3>
     ${pairs([["Tax account",p.parcel_id],["Full account","05-"+p.parcel_id],
       ["Tax map",p.tax_map||"—"],["Grid",p.grid||"—"],["Parcel",p.parcel_no||"—"],
+      ["Plat ref",(p.plat_liber||p.plat_folio)?`Liber ${p.plat_liber||"—"} / Folio ${p.plat_folio||"—"}`:"—"],
+      ["Deed ref",(p.deed_liber||p.deed_folio)?[p.deed_clerk,`${p.deed_liber||"—"} / ${p.deed_folio||"—"}`].filter(Boolean).join(" "):"—"],
       ["Lot",p.lot||"—"],["Block",p.block||"—"],["Section",p.section||"—"],
       ["Plat number",p.plat||"—"],["Subdivision",p.subdivision_name||p.subdivision_code||"—"],
       ["Land area",p.acres?p.acres+" acres":"—"],
       ["Latitude",p.latitude],["Longitude",p.longitude]])}
+    ${demo?"":`<a class="text countyLink" target="_blank" rel="noopener" href="https://plats.msa.maryland.gov/pages/plats.aspx?cid=CA">${icon("open")}Look up on Plats.net ${icon("right")}</a>`}
     <h3>Legal description</h3><p class="countyDescription">${esc(p.legal||"Unavailable")}</p>
     <small>${demo?"Fictional demonstration record.":`Maryland Open Data · ed4q-f8tm · Retrieved ${countyDate(status.refreshed)}.
       Land area and coordinates are for reference only.`}</small>

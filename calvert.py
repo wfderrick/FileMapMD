@@ -24,11 +24,32 @@ def account_id(value):
     return "-".join(match.groups())
 
 
+_SSL_CONTEXT = None
+
+
+def reset_ssl_context():
+    """Rebuild the cached TLS context (e.g. after an AV/root certificate rotation)."""
+    global _SSL_CONTEXT
+    _SSL_CONTEXT = None
+
+
+def _get_ssl_context():
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_default_certs()
+        try:
+            import certifi
+            context.load_verify_locations(cafile=certifi.where())
+        except Exception:
+            pass
+        _SSL_CONTEXT = context
+    return _SSL_CONTEXT
+
+
 def open_portal(request, timeout=20):
-    # Use the machine's trusted roots with hostname and certificate verification.
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_default_certs()
-    return urlopen(request, timeout=timeout, context=context)
+    # Use the machine's trusted roots (plus certifi when installed) with full verification.
+    return urlopen(request, timeout=timeout, context=_get_ssl_context())
 
 
 def fetch(account):

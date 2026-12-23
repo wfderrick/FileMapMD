@@ -454,3 +454,15 @@ class _Scan:
             conn.execute("""UPDATE sources SET owner='',lease_until='',state=?,finished_at=?,next_scan_at=?,
                 errors=?,error=?,current_path='' WHERE id=? AND owner=?""",
                 (state, timestamp(), due, self.errors, self.error, self.sid, self.token))
+        if state == "idle":
+            try:
+                import maryland
+                import matching
+                hub = maryland.CountyHub(self.db)
+                try:
+                    if any(d.path.exists() for d in hub.directories.values()) or matching.get_settings(self.db)["auto_assign_project"]:
+                        matching.suggest_from_counties(self.db, hub, limit=500)
+                finally:
+                    hub.close()
+            except Exception:
+                pass

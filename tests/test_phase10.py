@@ -81,6 +81,74 @@ class SubdivisionAndCountyTests(unittest.TestCase):
             with self.assertRaises(AppError):
                 svc.overlay_tile("flood", 14, 100, 100)  # outside Maryland
 
+            # 4x4 (1024x1024) overlay meta-tiles coalesce requests, use png8 for wetlands, and cache on disk
+            meta_calls = []
+            def fake_meta(url, magic):
+                meta_calls.append(url)
+                return png
+
+            msvc = parcel_map.MapService(db, hub.get("calvert"), hub=hub, tile_fetcher=fake_meta)
+            data, mime = msvc.overlay_meta("wetlands", 14, 4712 // 4, 6300 // 4)
+            self.assertEqual((data, mime), (png, "image/png"))
+            self.assertIn("size=1024,1024", meta_calls[0])
+            self.assertIn("format=png8", meta_calls[0])
+            msvc.overlay_meta("contours", 14, 4712 // 4, 6300 // 4)
+            self.assertIn("format=png32", meta_calls[1])
+            # Cached hit never refetches
+            msvc.overlay_meta("wetlands", 14, 4712 // 4, 6300 // 4)
+            self.assertEqual(len(meta_calls), 2)
+            with self.assertRaises(AppError):
+                msvc.overlay_meta("flood", 14, 25, 25)  # outside Maryland
+
+            # Local GIS overlay storage (flood, wetlands, easements), R-tree query, and parcel hit badges
+            calv_dir = hub.get("calvert")
+            def fake_gis_fetch(url, limit=0, timeout=0, label=""):
+                if "returnCountOnly=true" in url:
+                    return {"count": 1}
+                if "returnIdsOnly=true" in url:
+                    return {"objectIdFieldName": "OBJECTID", "objectIds": [1, 2]}
+                if "NFHL" in url:
+                    return {"features": [
+                        {"properties": {"FLD_ZONE": "AE", "ZONE_SUBTY": "", "SFHA_TF": "T"},
+                         "geometry": {"type": "Polygon", "coordinates": [[[-76.585, 38.537], [-76.583, 38.537], [-76.583, 38.539], [-76.585, 38.539], [-76.585, 38.537]]]}},
+                        {"properties": {"FLD_ZONE": "X", "ZONE_SUBTY": "AREA OF MINIMAL FLOOD HAZARD", "SFHA_TF": "F"},
+                         "geometry": {"type": "Polygon", "coordinates": [[[-76.590, 38.537], [-76.586, 38.537], [-76.586, 38.539], [-76.590, 38.539], [-76.590, 38.537]]]}},
+                    ]}
+                if "MD_Wetlands" in url:
+                    return {"features": [
+                        {"properties": {"Type": "Estuarine"},
+                         "geometry": {"type": "Polygon", "coordinates": [[[-76.585, 38.537], [-76.583, 38.537], [-76.583, 38.539], [-76.585, 38.539], [-76.585, 38.537]]]}},
+                    ]}
+                return {"features": [
+                    {"properties": {"Name": "Heron Woods FCA " + "X" * 140},
+                     "geometry": {"type": "Polygon", "coordinates": [[[-76.585, 38.537], [-76.583, 38.537], [-76.583, 38.539], [-76.585, 38.539], [-76.585, 38.537]]]}},
+                ]}
+
+            saved = md.sync_gis_overlays(calv_dir.path, "calvert", fetcher=fake_gis_fetch)
+            self.assertEqual(saved["counts"]["flood"], 2)
+            self.assertGreater(saved["counts"]["wetlands"], 0)
+            self.assertGreater(saved["counts"]["easements"], 0)
+            st = calv_dir.status()
+            self.assertEqual(st["gis_total"], saved["total"])
+
+            # Map query skips minimal-hazard Zone X on canvas but keeps AE
+            fl = msvc.gis_layer({"layer": "flood", "counties": "calvert",
+                                 "minLat": "38.53", "maxLat": "38.55", "minLon": "-76.60", "maxLon": "-76.57"})
+            self.assertEqual(fl["covered"], ["calvert"])
+            self.assertEqual(fl["uncovered"], [])
+            self.assertEqual([it["k"] for it in fl["items"]], ["AE"])
+
+            # Parcel centroid hit check returns exact flood/wetland/easement matches
+            hits = msvc._local_gis_hits("calvert", 38.538, -76.584)
+            self.assertEqual(hits["flood"][0]["kind"], "AE")
+            self.assertTrue(hits["wetlands"])
+            self.assertTrue(hits["easements"])
+            xhits = msvc._local_gis_hits("calvert", 38.538, -76.588)
+            self.assertEqual(xhits["flood"][0]["kind"], "X")
+            with self.assertRaises(AppError):
+                msvc.gis_layer({"layer": "contours", "counties": "calvert",
+                                "minLat": "38.53", "maxLat": "38.55", "minLon": "-76.60", "maxLon": "-76.57"})
+
     def test_five_county_company_property_matching_on_map(self):
         # Verify normalization across all 5 supported counties
         self.assertEqual(md.normalize_county_account("calvert", "05-01-000012"), "01-000012")
@@ -226,3 +294,170 @@ class Phase10HttpTests(unittest.TestCase):
         self.assertIn(b"Willow Creek", csv_data)
         self.req("/api/map/overlay/badlayer/14/4712/6300", status=404)
         self.req("/api/map/overlay/flood/14/100/100", status=403)
+        self.req("/api/map/overlay-meta/badlayer/14/1178/1575", status=404)
+        self.req("/api/map/overlay-meta/flood/14/25/25", status=403)
+        self.req("/api/map/gis-layer?layer=contours&minLat=38.5&maxLat=38.6&minLon=-76.6&maxLon=-76.5", status=404)
+        _, raw_gl = self.req("/api/map/gis-layer?layer=flood&minLat=38.5&maxLat=38.6&minLon=-76.6&maxLon=-76.5")
+        self.assertIn("uncovered", json.loads(raw_gl))
+        _, raw_cs = self.req("/api/counties/search?q=heron")
+        self.assertIn("items", json.loads(raw_cs))
+        _, raw_cm = self.req("/api/matches/county")
+        self.assertIn("items", json.loads(raw_cm))
+        _, raw_ms = self.req("/api/matches/settings")
+        self.assertFalse(json.loads(raw_ms)["auto_assign_exact"])
+        _, raw_mg = self.req("/api/matches/groups?mode=folder")
+        self.assertIn("items", json.loads(raw_mg))
+
+    def test_smart_matching_pdf_cad_plat_groups_and_auto_assign(self):
+        from io import BytesIO
+        import matching
+        from library import timestamp
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Library(Path(tmp))
+            hub = md.CountyHub(db)
+            self.addCleanup(hub.close)
+            calv_dir = hub.get("calvert")
+            sample = [
+                dict(zip(md.FIELDS, (
+                    "0501100001", "05", "01", "100001", "1234 Bay View Rd", "Prince Frederick", "20678", "",
+                    "0000", "12", "3", "B", "14", "43560", "S", "38.538", "-76.584",
+                    "PINE RIDGE", "LT 14 BLK B SEC 3", "SYNTHETIC",
+                    "0025", "0010", "0101", "4", "18", "KLP", "2100", "45",
+                ))),
+                dict(zip(md.FIELDS, (
+                    "0501100002", "05", "01", "100002", "5678 Harbor Ln", "Solomons", "20688", "",
+                    "0000", "14", "1", "A", "7", "21780", "S", "38.326", "-76.460",
+                    "HARBOR POINT", "LT 7 BLK A SEC 1", "SYNTHETIC",
+                    "0040", "0008", "0202", "9", "32", "KLP", "3200", "88",
+                ))),
+            ]
+            md.sync(calv_dir.path, sample=sample)
+
+            # 1. Meaningless PDF filename matched via PDF cover page text (Tax Map / Parcel)
+            scan_pdf = db.add_document(BytesIO(b"pdf"), 3, "SCAN00482.pdf", {"category": "Boundary survey"})
+            with db.connection(write=True) as conn:
+                conn.execute("UPDATE versions SET storage='link', source_key='p1', mtime_ns=1, location=? WHERE id=?",
+                             (r"\\srv\scans\SCAN00482.pdf", scan_pdf["version_id"]))
+                conn.execute("INSERT INTO pdf_jobs(document_id,version_id,mode,state,updated_at) VALUES(?,?,'auto','done',?)",
+                             (scan_pdf["id"], scan_pdf["version_id"], timestamp()))
+                conn.execute("INSERT INTO pdf_pages(document_id,page_number,method,content) VALUES(?,1,'ocr',?)",
+                             (scan_pdf["id"], "CALVERT SURVEY Tax Map 25 Grid 10 Parcel 101"))
+
+            # 2. Meaningless CAD filename matched via CAD title block text (Plat Liber / Folio)
+            cad_doc = db.add_document(BytesIO(b"dwg"), 3, "FINAL_REV2.dwg", {"category": "Site plan"})
+            with db.connection(write=True) as conn:
+                conn.execute("UPDATE versions SET storage='link', source_key='c1', mtime_ns=1, location=? WHERE id=?",
+                             (r"\\srv\cad\FINAL_REV2.dwg", cad_doc["version_id"]))
+                conn.execute("INSERT INTO cad_reports(document_id,version_id,checked_at,report,body) VALUES(?,?,?,?,?)",
+                             (cad_doc["id"], cad_doc["version_id"], timestamp(), "{}", "TITLE BLOCK Plat Liber 9 Folio 32"))
+
+            res = matching.suggest_from_counties(db, hub)
+            self.assertEqual(res["found"], 2)
+            q = matching.county_queue(db, {})
+            by_doc = {it["document_id"]: it for it in q["items"]}
+            self.assertEqual(by_doc[scan_pdf["id"]]["parcel_id"], "01-100001")
+            self.assertIn("PDF text", by_doc[scan_pdf["id"]]["reason"])
+            self.assertEqual(by_doc[cad_doc["id"]]["parcel_id"], "01-100002")
+            self.assertIn("CAD drawing", by_doc[cad_doc["id"]]["reason"])
+
+            # 3. One-click Assign all High assigns both cleanly
+            hi = matching.accept_high_county(db, hub)
+            self.assertEqual(hi["count"], 2)
+            self.assertIsNotNone(db.get_document(scan_pdf["id"])["property_id"])
+            self.assertIsNotNone(db.get_document(cad_doc["id"])["property_id"])
+
+            # 4. Folder grouping + bulk assign assigns all sibling files in one call
+            folder_docs = []
+            for idx, name in enumerate(("a.pdf", "b.dwg", "c.pdf")):
+                d = db.add_document(BytesIO(name.encode()), len(name), name, {"project_number": "21-0482"})
+                with db.connection(write=True) as conn:
+                    conn.execute("UPDATE versions SET storage='link', source_key=?, mtime_ns=1, location=? WHERE id=?",
+                                 (f"f{idx}", rf"\\srv\Projects\21-0482\{name}", d["version_id"]))
+                folder_docs.append(d)
+            groups = matching.unassigned_groups(db, {"mode": "folder"})
+            self.assertEqual(groups["items"][0]["count"], 3)
+            assigned = matching.assign_group(db, hub, "folder", r"\\srv\Projects\21-0482",
+                                             county_slug="calvert", account="01-100001")
+            self.assertEqual(assigned["count"], 3)
+
+            # 5. Opt-in auto-assign exact full MD account & confirmed project number
+            matching.save_settings(db, {"auto_assign_exact": True, "auto_assign_project": True})
+            exact_doc = db.add_document(BytesIO(b"deed"), 4, "Deed_05-01-100002.pdf", {})
+            proj_doc = db.add_document(BytesIO(b"follow"), 6, "Followup.pdf", {"project_number": "21-0482"})
+            with db.connection(write=True) as conn:
+                conn.execute("UPDATE versions SET storage='link', source_key='e1', mtime_ns=1, location=? WHERE id=?",
+                             (r"\\srv\misc\Deed_05-01-100002.pdf", exact_doc["version_id"]))
+                conn.execute("UPDATE versions SET storage='link', source_key='e2', mtime_ns=1, location=? WHERE id=?",
+                             (r"\\srv\misc\Followup.pdf", proj_doc["version_id"]))
+            auto = matching.suggest_from_counties(db, hub)
+            self.assertEqual(auto["auto_assigned_exact"], 1)
+            self.assertEqual(auto["auto_assigned_project"], 1)
+            self.assertIsNotNone(db.get_document(exact_doc["id"])["property_id"])
+            self.assertIsNotNone(db.get_document(proj_doc["id"])["property_id"])
+
+    def test_auto_create_on_assign_and_county_matching(self):
+        from io import BytesIO
+        import matching
+        from library import timestamp
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Library(Path(tmp))
+            hub = md.CountyHub(db)
+            self.addCleanup(hub.close)
+            calv_dir = hub.get("calvert")
+            sample = [
+                dict(zip(md.FIELDS, (
+                    "0501100001", "05", "01", "100001", "1234 Bay View Rd", "Prince Frederick", "20678", "",
+                    "0000", "12", "3", "B", "14", "43560", "S", "38.538", "-76.584",
+                    "PINE RIDGE", "LT 14 BLK B SEC 3", "SYNTHETIC",
+                    "0025", "0010", "0101", "4", "18", "KLP", "2100", "45",
+                ))),
+                dict(zip(md.FIELDS, (
+                    "0501100002", "05", "01", "100002", "5678 Harbor Ln", "Solomons", "20688", "",
+                    "0000", "14", "1", "A", "7", "21780", "S", "38.326", "-76.460",
+                    "HARBOR POINT", "LT 7 BLK A SEC 1", "SYNTHETIC",
+                    "0040", "0008", "0202", "9", "32", "KLP", "3200", "88",
+                ))),
+            ]
+            md.sync(calv_dir.path, sample=sample)
+
+            # County quick search returns matches for propertyPicker
+            hits = hub.search_quick("bay view")
+            self.assertEqual([h["parcel_id"] for h in hits], ["01-100001"])
+
+            # ensure_property auto-creates once and is idempotent
+            p1 = calv_dir.ensure_property("01-100001")
+            p2 = calv_dir.ensure_property("01-100001")
+            self.assertEqual(p1["id"], p2["id"])
+            self.assertEqual(p1["tax_map"], "0025")
+
+            # Direct assign-parcel auto-creates property for 01-100002 and links document
+            doc = db.add_document(BytesIO(b"pdf"), 3, "Boundary.pdf", {"category": "Boundary survey"})
+            res = matching.assign_document_to_parcel(db, hub, doc["id"], "calvert", "01-100002")
+            self.assertEqual(res["property"]["parcel_id"], "01-100002")
+            self.assertEqual(db.get_document(doc["id"])["property_id"], res["property"]["id"])
+
+            # County-directory matching finds unassigned linked file by street address & auto-creates on accept
+            sample2 = [
+                *sample,
+                dict(zip(md.FIELDS, (
+                    "0501100003", "05", "01", "100003", "9100 Cedar Creek Ct", "Chesapeake Beach", "20732", "",
+                    "0000", "16", "2", "C", "9", "30000", "S", "38.688", "-76.544",
+                    "CEDAR CREEK", "LT 9 BLK C SEC 2", "SYNTHETIC",
+                    "0011", "0005", "0303", "2", "9", "KLP", "4100", "12",
+                ))),
+            ]
+            md.sync(calv_dir.path, sample=sample2)
+            linked_doc = db.add_document(BytesIO(b"dwg"), 3, "House.dwg", {"category": "House location"})
+            with db.connection(write=True) as conn:
+                conn.execute(
+                    "UPDATE versions SET storage='link', source_key='c1', mtime_ns=1, location=? WHERE id=?",
+                    (r"\\server\surveys\9100 Cedar Creek Ct\House.dwg", linked_doc["version_id"]),
+                )
+            scan = matching.suggest_from_counties(db, hub)
+            self.assertEqual(scan["found"], 1)
+            q = matching.county_queue(db, {})
+            self.assertEqual(q["total"], 1)
+            self.assertEqual(q["items"][0]["parcel_id"], "01-100003")
+            accepted = matching.decide_county(db, hub, linked_doc["id"], "calvert", "01-100003", "accept")
+            self.assertEqual(accepted["decision"], "accepted")
+            self.assertEqual(db.get_document(linked_doc["id"])["property_id"], accepted["property"]["id"])

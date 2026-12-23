@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request
 
-from calvert import URL, KEYS, ADDRESS, open_portal, account_id
+from calvert import URL, KEYS, ADDRESS, open_portal, account_id, reset_ssl_context
 from library import AppError, clean, default_data_dir, paged, query_terms, timestamp
 
 ACCOUNT = "account_id_mdp_field_acctid"
@@ -31,33 +31,67 @@ FIELDS = (ACCOUNT, *KEYS, *ADDRESS,
           *(f"legal_description_line_{i}_mdp_field_legal{i}_sdat_field_{16+i}" for i in (1, 2, 3)),
           "map_mdp_field_map_sdat_field_42",
           "grid_mdp_field_grid_sdat_field_43",
-          "parcel_mdp_field_parcel_sdat_field_44")
+          "parcel_mdp_field_parcel_sdat_field_44",
+          "plat_reference_liber_mdp_field_pltliber_sdat_field_267",
+          "plat_reference_folio_mdp_field_pltfolio_sdat_field_268",
+          "deed_reference_1_clerk_initials_mdp_field_dr1clerk_sdat_field_29",
+          "deed_reference_1_liber_mdp_field_dr1liber_sdat_field_30",
+          "deed_reference_1_folio_mdp_field_dr1folio_sdat_field_31")
 META_URL = "https://opendata.maryland.gov/api/views/ed4q-f8tm.json"
 PARCEL_URL = "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query"
 POLYGON_BATCH = 1000
+LOCAL_GIS_LAYERS = ("flood", "wetlands", "easements")
+GIS_SOURCES = {
+    "flood": (
+        ("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28",
+         "FEMA", "FLD_ZONE,ZONE_SUBTY,SFHA_TF", 1500),
+    ),
+    "wetlands": (
+        ("https://mdgeodata.md.gov/imap/rest/services/Hydrology/MD_Wetlands/MapServer/1",
+         "DNR", "Type,Class", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Hydrology/MD_Wetlands/MapServer/2",
+         "NWI", "Wetland,Code", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Hydrology/MD_Wetlands/MapServer/3",
+         "SSC", "Type", 5000),
+    ),
+    "easements": (
+        ("https://mdgeodata.md.gov/imap/rest/services/Environment/MD_ProtectedLands/MapServer/0",
+         "DNR", "DNRName,DNRType", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Environment/MD_ProtectedLands/MapServer/1",
+         "Rural Legacy", "RLArea", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Environment/MD_ProtectedLands/MapServer/2",
+         "MET", "Easement", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Environment/MD_ProtectedLands/MapServer/3",
+         "FCA", "Name,Type", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Environment/MD_ProtectedLands/MapServer/4",
+         "MALPF", "Loc_Nm,Category", 5000),
+        ("https://mdgeodata.md.gov/imap/rest/services/Environment/MD_ProtectedLands/MapServer/5",
+         "Local", "Loc_Nm,Category", 5000),
+    ),
+}
 COUNTIES = {
     "calvert": {
-        "code": "05", "jurscode": "CALV", "name": "Calvert County", "short": "Calvert",
+        "code": "05", "jurscode": "CALV", "plats_cid": "CA", "name": "Calvert County", "short": "Calvert",
         "file": "calvert-directory.sqlite3",
         "bounds": {"minLat": 38.316, "maxLat": 38.769, "minLon": -76.695, "maxLon": -76.381},
     },
     "anne-arundel": {
-        "code": "02", "jurscode": "ANNE", "name": "Anne Arundel County", "short": "Anne Arundel",
+        "code": "02", "jurscode": "ANNE", "plats_cid": "AA", "name": "Anne Arundel County", "short": "Anne Arundel",
         "file": "anne-arundel-directory.sqlite3",
         "bounds": {"minLat": 38.710, "maxLat": 39.240, "minLon": -76.840, "maxLon": -76.400},
     },
     "prince-georges": {
-        "code": "17", "jurscode": "PRIN", "name": "Prince George's County", "short": "Prince George's",
+        "code": "17", "jurscode": "PRIN", "plats_cid": "PG", "name": "Prince George's County", "short": "Prince George's",
         "file": "prince-georges-directory.sqlite3",
         "bounds": {"minLat": 38.530, "maxLat": 39.130, "minLon": -77.120, "maxLon": -76.670},
     },
     "charles": {
-        "code": "09", "jurscode": "CHAR", "name": "Charles County", "short": "Charles",
+        "code": "09", "jurscode": "CHAR", "plats_cid": "CH", "name": "Charles County", "short": "Charles",
         "file": "charles-directory.sqlite3",
         "bounds": {"minLat": 38.280, "maxLat": 38.720, "minLon": -77.280, "maxLon": -76.720},
     },
     "st-marys": {
-        "code": "19", "jurscode": "STMA", "name": "St. Mary's County", "short": "St. Mary's",
+        "code": "19", "jurscode": "STMA", "plats_cid": "SM", "name": "St. Mary's County", "short": "St. Mary's",
         "file": "st-marys-directory.sqlite3",
         "bounds": {"minLat": 38.030, "maxLat": 38.520, "minLon": -76.950, "maxLon": -76.320},
     },
@@ -286,26 +320,33 @@ def ensure_spatial_index(path) -> bool:
         return True
 
 
-def _read_url(url, *, limit=16 * 1024**2, timeout=60, label="Maryland Open Data"):
+def _read_url(url, *, limit=16 * 1024**2, timeout=90, label="Maryland Open Data"):
     req = Request(url, headers={"User-Agent": "Sitefile/1.0 (local civil engineering catalog)", "Accept": "application/json"})
     last_error = ""
-    for attempt in range(4):
+    for attempt in range(5):
         try:
             with open_portal(req, timeout=timeout) as response:
                 return json.loads(response.read(limit))
         except HTTPError as exc:
             last_error = f"HTTP {exc.code}"
-            if exc.code not in (403, 408, 429, 500, 502, 503, 504) or attempt == 3:
+            if exc.code not in (403, 408, 429, 500, 502, 503, 504) or attempt == 4:
                 break
-            delay = min(16.0, 2.0 * (2 ** attempt))
+            delay = min(20.0, 2.0 * (2 ** attempt))
             if exc.code == 429 and exc.headers.get("Retry-After", "").isdigit():
                 delay = max(delay, min(30.0, float(exc.headers["Retry-After"])))
             time.sleep(delay)
         except (ValueError, OSError) as exc:
-            last_error = type(exc).__name__
-            if attempt == 3:
+            reason = getattr(exc, "reason", None)
+            if reason is not None:
+                detail = type(reason).__name__ if isinstance(reason, BaseException) else str(reason)[:60]
+                last_error = f"{type(exc).__name__}: {detail}"
+                if "SSLCert" in detail:
+                    reset_ssl_context()
+            else:
+                last_error = type(exc).__name__
+            if attempt == 4:
                 break
-            time.sleep(1.5 * (2 ** attempt))
+            time.sleep(min(16.0, 2.0 * (2 ** attempt)))
     detail = f" ({last_error})" if last_error else ""
     raise AppError(f"{label} was unavailable or rate-limited{detail}. Retry in a moment.")
 
@@ -354,7 +395,8 @@ def normalize(row, county_code="05"):
     if not isinstance(row, dict):
         raise AppError("Invalid Maryland record.")
     (key, county, district, number, address, city, postal, unit, subdivision, plat, section, block,
-     lot, area, measure, lat, lon, legal1, legal2, legal3, tax_map, grid, parcel_no) = [_value(row, f) for f in FIELDS]
+     lot, area, measure, lat, lon, legal1, legal2, legal3, tax_map, grid, parcel_no,
+     plat_liber, plat_folio, deed_clerk, deed_liber, deed_folio) = [_value(row, f) for f in FIELDS]
     legal = (legal1, legal2, legal3)
     if county != county_code or not key.startswith(county_code) or not re.fullmatch(r"[0-9]{8,20}", key):
         raise AppError("Encountered a mismatched Maryland tax account.")
@@ -376,6 +418,8 @@ def normalize(row, county_code="05"):
         subdivision_code="" if subdivision == "0000" else subdivision,
         plat=plat, section=section, block=block, lot=lot,
         tax_map=tax_map, grid=grid, parcel_no=parcel_no,
+        plat_liber=plat_liber, plat_folio=plat_folio,
+        deed_clerk=deed_clerk, deed_liber=deed_liber, deed_folio=deed_folio,
         area=area, measure=measure, acres=_acreage(area, measure),
         latitude=lat, longitude=lon, legal=" · ".join(filter(None, legal)),
     )
@@ -397,7 +441,8 @@ def _body(record):
     for field in ("subdivision_code", "plat", "lot", "block", "section"):
         if record[field]:
             terms.extend([field.replace("_", " "), record[field]])
-    for label, field in (("tax map", "tax_map"), ("map", "tax_map"), ("grid", "grid"), ("parcel", "parcel_no")):
+    for label, field in (("tax map", "tax_map"), ("map", "tax_map"), ("grid", "grid"), ("parcel", "parcel_no"),
+                         ("liber", "plat_liber"), ("folio", "plat_folio"), ("liber", "deed_liber"), ("folio", "deed_folio")):
         if record.get(field):
             terms.extend([label, record[field]])
     # Expand explicit labels for search only. Never infer a confirmed lot or subdivision.
@@ -492,14 +537,206 @@ def sync(path, progress=lambda n, total: None, cancelled=lambda: False, sample=N
         return _snapshot(conn)
 
 
-def _extract_poly_rings(geom):
+def _extract_poly_rings(geom, precision=6):
     gtype = geom.get("type")
     coords = geom.get("coordinates")
     if gtype == "Polygon" and coords and coords[0]:
-        return [[[round(float(pt[0]), 6), round(float(pt[1]), 6)] for pt in coords[0]]]
+        return [[[round(float(pt[0]), precision), round(float(pt[1]), precision)] for pt in coords[0]]]
     if gtype == "MultiPolygon" and coords:
-        return [[[round(float(pt[0]), 6), round(float(pt[1]), 6)] for pt in poly[0]] for poly in coords if poly and poly[0]]
+        return [[[round(float(pt[0]), precision), round(float(pt[1]), precision)] for pt in poly[0]] for poly in coords if poly and poly[0]]
     return []
+
+
+def _gis_clip(value, limit):
+    text = " ".join(str(value or "").replace("\x00", "").split())
+    if len(text) <= limit:
+        return text
+    return text[:limit - 1].rstrip() + "…"
+
+
+def _gis_feature_meta(layer, source_tag, props):
+    if layer == "flood":
+        zone = _gis_clip(props.get("FLD_ZONE"), 24).upper()
+        sub = _gis_clip(props.get("ZONE_SUBTY"), 80)
+        if not zone:
+            return "", ""
+        if sub and "MINIMAL" not in sub.upper():
+            label = f"Zone {zone} · {sub}"
+        elif zone == "X":
+            label = "Zone X (minimal)"
+        else:
+            label = f"Zone {zone}"
+        return zone, _gis_clip(label, 100)
+    if layer == "wetlands":
+        detail = next(
+            (str(props.get(k) or "").strip() for k in ("Type", "Wetland", "Class", "Code") if props.get(k)),
+            "",
+        )
+        if detail.lower() == "upland":
+            return "", ""
+        return source_tag, _gis_clip(f"{source_tag} · {detail}" if detail else source_tag, 100)
+    detail = next(
+        (str(props.get(k) or "").strip() for k in ("Name", "DNRName", "RLArea", "Easement", "Loc_Nm", "Category", "DNRType", "Type") if props.get(k)),
+        "",
+    )
+    return source_tag, _gis_clip(f"{source_tag} · {detail}" if detail else source_tag, 100)
+
+
+def sync_gis_overlays(path, county_slug, progress=lambda done, total: None, cancelled=lambda: False,
+                      fetcher=None, layers=LOCAL_GIS_LAYERS):
+    """Download FEMA flood zones, MD wetlands, and protected lands/easements into the county SQLite DB."""
+    if county_slug not in COUNTIES:
+        raise AppError("Unknown Maryland county.")
+    meta = COUNTIES[county_slug]
+    b = meta["bounds"]
+    env = f"{b['minLon']},{b['minLat']},{b['maxLon']},{b['maxLat']}"
+    read_json = fetcher or (lambda url, limit=24 * 1024**2, timeout=60, label="GIS service":
+                            _read_url(url, limit=limit, timeout=timeout, label=label))
+    specs = []
+    expected = 0
+    for layer in layers:
+        for base_url, tag, out_fields, batch in GIS_SOURCES.get(layer, ()):
+            label = "FEMA NFHL" if layer == "flood" else "MD iMAP"
+            count_url = base_url + "/query?" + urlencode({
+                "where": "1=1", "geometry": env, "geometryType": "esriGeometryEnvelope",
+                "inSR": "4326", "spatialRel": "esriSpatialRelIntersects",
+                "returnCountOnly": "true", "f": "json",
+            })
+            resp = read_json(count_url, limit=2 * 1024**2, timeout=30, label=label)
+            cnt = int(resp.get("count") or 0)
+            if cnt > 0:
+                specs.append((layer, base_url, tag, out_fields, batch, cnt, label))
+                expected += cnt
+    if not expected:
+        raise AppError(f"No public GIS overlay features returned for {meta['name']}.")
+    progress(0, expected)
+    rows = []
+    counts = {layer: 0 for layer in layers}
+    fetched = 0
+    for layer, base_url, tag, out_fields, batch, cnt, label in specs:
+        if layer == "flood":
+            ids_resp = read_json(base_url + "/query?" + urlencode({
+                "where": "1=1",
+                "geometry": env,
+                "geometryType": "esriGeometryEnvelope",
+                "inSR": "4326",
+                "spatialRel": "esriSpatialRelIntersects",
+                "returnIdsOnly": "true",
+                "f": "json",
+            }), limit=8 * 1024**2, timeout=45, label=label)
+            oids = ids_resp.get("objectIds") or []
+            if not isinstance(oids, list):
+                oids = []
+            chunks = [oids[i:i + 200] for i in range(0, len(oids), 200)]
+            for oid_batch in chunks:
+                if cancelled():
+                    raise AppError("GIS overlay download cancelled.")
+                query = urlencode({
+                    "objectIds": ",".join(str(x) for x in oid_batch),
+                    "outFields": out_fields,
+                    "outSR": "4326",
+                    "returnGeometry": "true",
+                    "geometryPrecision": "5",
+                    "maxAllowableOffset": "0.00003",
+                    "f": "geojson",
+                })
+                payload = read_json(base_url + "/query?" + query, limit=32 * 1024**2, timeout=60, label=label)
+                features = payload.get("features")
+                if not isinstance(features, list) or not features:
+                    continue
+                for feat in features:
+                    rings = _extract_poly_rings(feat.get("geometry") or {}, precision=5)
+                    if not rings:
+                        continue
+                    kind, flabel = _gis_feature_meta(layer, tag, feat.get("properties") or {})
+                    if not kind:
+                        continue
+                    xs = [pt[0] for ring in rings for pt in ring]
+                    ys = [pt[1] for ring in rings for pt in ring]
+                    if not xs or not ys:
+                        continue
+                    blob = zlib.compress(json.dumps(rings, separators=(",", ":")).encode("ascii"), level=6)
+                    rows.append((layer, kind, flabel, min(xs), max(xs), min(ys), max(ys), blob))
+                    counts[layer] += 1
+                fetched += len(features)
+                progress(min(fetched, expected), expected)
+                time.sleep(0.15)
+            continue
+        offset = 0
+        while True:
+            if cancelled():
+                raise AppError("GIS overlay download cancelled.")
+            query = urlencode({
+                "where": "1=1",
+                "geometry": env,
+                "geometryType": "esriGeometryEnvelope",
+                "inSR": "4326",
+                "spatialRel": "esriSpatialRelIntersects",
+                "outFields": out_fields,
+                "outSR": "4326",
+                "returnGeometry": "true",
+                "geometryPrecision": "5",
+                "maxAllowableOffset": "0.00003",
+                "resultOffset": str(offset),
+                "resultRecordCount": str(batch),
+                "f": "geojson",
+            })
+            payload = read_json(base_url + "/query?" + query, limit=32 * 1024**2, timeout=75, label=label)
+            features = payload.get("features")
+            if not isinstance(features, list) or not features:
+                break
+            for feat in features:
+                geom = feat.get("geometry") or {}
+                rings = _extract_poly_rings(geom, precision=5)
+                if not rings:
+                    continue
+                kind, flabel = _gis_feature_meta(layer, tag, feat.get("properties") or {})
+                if not kind:
+                    continue
+                xs = [pt[0] for ring in rings for pt in ring]
+                ys = [pt[1] for ring in rings for pt in ring]
+                if not xs or not ys:
+                    continue
+                blob = zlib.compress(json.dumps(rings, separators=(",", ":")).encode("ascii"), level=6)
+                rows.append((layer, kind, flabel, min(xs), max(xs), min(ys), max(ys), blob))
+                counts[layer] += 1
+            fetched += len(features)
+            progress(min(fetched, expected), expected)
+            if len(features) < batch or not payload.get("exceededTransferLimit", len(features) >= batch):
+                if len(features) < batch:
+                    break
+            offset += len(features)
+            time.sleep(0.12)
+    if cancelled():
+        raise AppError("GIS overlay download cancelled.")
+    if not rows:
+        raise AppError(f"No GIS overlay polygons saved for {meta['name']}.")
+    stamp = timestamp()
+    with closing(_connect(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""CREATE TABLE IF NOT EXISTS gis_info (
+            total INTEGER NOT NULL, refreshed TEXT NOT NULL, counts TEXT NOT NULL DEFAULT '{}'
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS gis_features (
+            layer TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL,
+            min_lon REAL NOT NULL, max_lon REAL NOT NULL,
+            min_lat REAL NOT NULL, max_lat REAL NOT NULL, geom BLOB NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS gis_features_layer ON gis_features(layer)")
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS gis_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)")
+        conn.execute("DELETE FROM gis_features")
+        conn.execute("DELETE FROM gis_rtree")
+        conn.executemany(
+            "INSERT INTO gis_features(layer,kind,label,min_lon,max_lon,min_lat,max_lat,geom) VALUES(?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        conn.execute("""INSERT INTO gis_rtree(id,min_lon,max_lon,min_lat,max_lat)
+            SELECT rowid, min_lon, max_lon, min_lat, max_lat FROM gis_features""")
+        conn.execute("DELETE FROM gis_info")
+        conn.execute("INSERT INTO gis_info(total,refreshed,counts) VALUES(?,?,?)",
+                     (len(rows), stamp, json.dumps(counts)))
+        conn.commit()
+    return {"total": len(rows), "refreshed": stamp, "counts": counts}
 
 
 def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelled=lambda: False):
@@ -696,7 +933,7 @@ def _fictional():
         rows.append(dict(zip(FIELDS, ("0599" + f"{n:06}", "05", "99", f"{n:06}", street,
             "Sample Harbor", "00000", "", "1234", "82", section, block, lot, "54450", "S",
             "", "", "HERON REACH", f"LT {lot} BLK {block} SEC {section}", "FICTIONAL SAMPLE",
-            "0021", "0014", f"010{n}"))))
+            "0021", "0014", f"010{n}", "12", "45", "KLP", "4120", "188"))))
     return rows
 
 
@@ -718,7 +955,11 @@ class Directory:
             sync(self.path, sample=_fictional())
 
     def status(self):
-        snapshot = dict(total=0, refreshed="", source_stamp=0, polygons_total=0, polygons_refreshed="")
+        snapshot = dict(
+            total=0, refreshed="", source_stamp=0,
+            polygons_total=0, polygons_refreshed="",
+            gis_total=0, gis_refreshed="", gis_counts={},
+        )
         if self.path.exists():
             with closing(_connect(self.path)) as conn:
                 tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -729,6 +970,15 @@ class Directory:
                     if prow:
                         snapshot["polygons_total"] = int(prow[0] or 0)
                         snapshot["polygons_refreshed"] = prow[1] or ""
+                if "gis_info" in tables:
+                    grow = conn.execute("SELECT total, refreshed, counts FROM gis_info LIMIT 1").fetchone()
+                    if grow:
+                        snapshot["gis_total"] = int(grow[0] or 0)
+                        snapshot["gis_refreshed"] = grow[1] or ""
+                        try:
+                            snapshot["gis_counts"] = json.loads(grow[2] or "{}")
+                        except ValueError:
+                            snapshot["gis_counts"] = {}
         with self.lock:
             return {**snapshot, **self.job}
 
@@ -741,7 +991,7 @@ class Directory:
             self.stop.clear()
             self.job.update(running=True, queued=self.download_lock.locked(), stage="accounts",
                             loaded=0, expected=0, error="")
-            self.thread = threading.Thread(target=self._run, args=(False,), name=f"{self.county_slug} directory", daemon=True)
+            self.thread = threading.Thread(target=self._run, args=("accounts",), name=f"{self.county_slug} directory", daemon=True)
             self.thread.start()
         return self.status()
 
@@ -756,7 +1006,22 @@ class Directory:
             self.stop.clear()
             self.job.update(running=True, queued=self.download_lock.locked(), stage="polygons",
                             loaded=0, expected=0, error="")
-            self.thread = threading.Thread(target=self._run, args=(True,), name=f"{self.county_slug} polygons", daemon=True)
+            self.thread = threading.Thread(target=self._run, args=("polygons",), name=f"{self.county_slug} polygons", daemon=True)
+            self.thread.start()
+        return self.status()
+
+    def start_gis_overlays(self):
+        if self.demo:
+            raise AppError("The sample directory uses fictional accounts only.", 403)
+        if not self.path.exists():
+            raise AppError(f"Download {self.county_name} property records first.", 409)
+        with self.lock:
+            if self.job["running"]:
+                raise AppError(f"A {self.county_name} download is already running.", 409)
+            self.stop.clear()
+            self.job.update(running=True, queued=self.download_lock.locked(), stage="gis",
+                            loaded=0, expected=0, error="")
+            self.thread = threading.Thread(target=self._run, args=("gis",), name=f"{self.county_slug} gis overlays", daemon=True)
             self.thread.start()
         return self.status()
 
@@ -764,7 +1029,11 @@ class Directory:
         with self.lock:
             self.job.update(loaded=loaded, expected=total, queued=False)
 
-    def _run(self, polygons_only=False):
+    def _run(self, mode="accounts"):
+        if mode is True:
+            mode = "polygons"
+        elif mode is False:
+            mode = "accounts"
         error = ""
         acquired = False
         try:
@@ -777,10 +1046,14 @@ class Directory:
                     self.job["queued"] = True
             if self.stop.is_set():
                 error = "Refresh cancelled."
-            elif polygons_only:
+            elif mode == "polygons":
                 with self.lock:
                     self.job.update(queued=False, stage="polygons", loaded=0, expected=0)
                 sync_polygons(self.path, self.county_slug, self._progress, self.stop.is_set)
+            elif mode == "gis":
+                with self.lock:
+                    self.job.update(queued=False, stage="gis", loaded=0, expected=0)
+                sync_gis_overlays(self.path, self.county_slug, self._progress, self.stop.is_set)
             else:
                 with self.lock:
                     self.job.update(queued=False, stage="accounts", loaded=0, expected=0)
@@ -845,6 +1118,45 @@ class Directory:
                 row["company"] = linked.get(row["parcel_id"], [])
         return {**result, "items": records, "status": status}
 
+    def ensure_property(self, raw_account, extra=None):
+        """Return the existing company property for a county parcel, or create it automatically."""
+        pan = normalize_county_account(self.county_slug, raw_account)
+        if not pan:
+            raise AppError(f"Choose a valid {self.county_name} tax account.")
+        if not self.path.exists():
+            raise AppError(f"Download {self.county_name} property records first.", 409)
+        extra = extra or {}
+        with closing(_connect(self.path)) as ref:
+            ref.execute("BEGIN")
+            stamp = _snapshot(ref)["refreshed"]
+            row = ref.execute("SELECT record FROM accounts WHERE account=?", (pan,)).fetchone()
+            if not row:
+                raise AppError(f"Tax account {pan} was not found in {self.county_name}.", 404)
+            record = json.loads(row[0])
+        with self.db.connection(write=True) as conn:
+            existing = _company(conn, [pan], self.county_slug).get(pan)
+            if existing:
+                return self.db._property(conn, existing[0]["id"])
+            fields = {k: record[k] for k in ("county", "state", "parcel_id", "address", "city", "zip",
+                                             "lot", "block", "section")}
+            parsed = parse_legal_details(record)
+            fields["lot"] = fields["lot"] or parsed["parsed_lot"]
+            fields["block"] = fields["block"] or parsed["parsed_block"]
+            fields["section"] = fields["section"] or parsed["parsed_section"]
+            fields["tax_map"] = clean(str(extra.get("tax_map", "") or record.get("tax_map", "")), 40)
+            fields["grid"] = clean(str(extra.get("grid", "") or record.get("grid", "")), 40)
+            fields["parcel_no"] = clean(str(extra.get("parcel_no", "") or record.get("parcel_no", "")), 40)
+            fields["subdivision"] = (
+                clean(str(extra.get("subdivision", "")), 200)
+                or record.get("subdivision_name")
+                or parsed["subdivision_name"]
+            )
+            fields["notes"] = ("Fictional sample." if self.demo else
+                               "Auto-created from Maryland Open Data ed4q-f8tm" + (f" · {stamp[:10]}" if stamp else "") + ".")
+            if record.get("unit"):
+                fields["notes"] += " Unit " + record["unit"] + "."
+            return self.db.save_property_in(conn, None, fields)
+
     def adopt(self, meta):
         raw_account = meta.get("account") or ""
         pan = normalize_county_account(self.county_slug, raw_account)
@@ -895,6 +1207,50 @@ class CountyHub:
         if slug not in self.directories:
             raise AppError("Unknown Maryland county.", 404)
         return self.directories[slug]
+
+    def search_quick(self, query: str, limit: int = 6):
+        """Return compact matches across downloaded county directories for fast pickers."""
+        q = clean(query, 160).strip()
+        if len(q) < 2:
+            return []
+        terms = _terms(q)
+        if not terms:
+            return []
+        out = []
+        for slug, info in COUNTIES.items():
+            d = self.directories[slug]
+            if not d.path.exists():
+                continue
+            try:
+                with closing(_connect(d.path)) as conn:
+                    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='directory_search'").fetchone():
+                        continue
+                    rows = conn.execute(
+                        "SELECT a.account, a.address, a.city, a.subdivision_name, "
+                        "a.parsed_lot, a.parsed_block, a.parsed_section, a.record "
+                        "FROM directory_search s JOIN accounts a ON a.rowid=s.rowid "
+                        "WHERE directory_search MATCH ? ORDER BY rank, a.address='', a.address LIMIT ?",
+                        (terms, max(1, limit - len(out))),
+                    ).fetchall()
+                    for row in rows:
+                        rec = json.loads(row[7])
+                        out.append({
+                            "county_slug": slug,
+                            "county": info["short"],
+                            "parcel_id": row[0],
+                            "address": row[1],
+                            "city": row[2],
+                            "state": "MD",
+                            "subdivision": row[3] or rec.get("subdivision_name", ""),
+                            "lot": row[4] or rec.get("lot", ""),
+                            "block": row[5] or rec.get("block", ""),
+                            "section": row[6] or rec.get("section", ""),
+                        })
+                        if len(out) >= limit:
+                            return out
+            except (OSError, sqlite3.Error, ValueError):
+                continue
+        return out
 
     def statuses(self):
         items = []
