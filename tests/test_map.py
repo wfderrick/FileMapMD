@@ -60,6 +60,14 @@ class ParcelMapTests(unittest.TestCase):
             "property_id": pid, "category": category, "doc_date": issued, "project_number": project,
         })
 
+    def test_metrics_cache_reuses_unchanged_catalog(self):
+        prop = self._add_prop("01-100001")
+        self._add_doc(prop["id"], "Boundary.dwg", "Boundary survey", days_ago=400)
+        first = self.map.summary({"counties": "calvert"})
+        second = self.map.summary({"counties": "calvert"})
+        self.assertEqual(first["counts"], second["counts"])
+        self.assertTrue(self.map._metrics_cache)
+
     def test_all_five_status_colors_and_filters(self):
         # 1. Previous work (Green): doc older than 90 days
         p_prev = self._add_prop("01-100001", "100 MAIN ST")

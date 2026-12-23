@@ -4,7 +4,7 @@ Use this test to decide which project folders and file filters to try first. The
 
 ## Try the built-in simulation
 
-1. Start **Start FileMapMD.cmd** on a trusted operator workstation. Open **Sources → Pilot**.
+1. Start **Start FileMapMD.cmd** on a trusted operator workstation. Open **Manage → More → Pilot**.
 2. Keep **Simulated files** selected, enter **1000**, then click **Run pilot**. The sample library also offers this option.
 3. Look for 400 CAD, 400 PDF and 200 other files. For an uninterrupted run, the rescan should show 1,000 unchanged files and zero new records. Expand **Document types inferred from filenames** to see the site plans and house locations.
 4. Use **Save JSON** to keep a report, or **Print report** to print the comparison. The console keeps the five most recent reports per library in memory until the server stops. Reports contain dates, timings and totals, with no paths, filenames, filter text, project numbers or search terms.
@@ -18,7 +18,7 @@ Starting the operator console also opens the configured library and normally sta
 Choose one small, approved folder for each layout. For example, use a design project with Civil 3D drawings, a survey project with field data, then an issued plans folder with PDFs. Choose folders below the share root. Start with 100 to 1,000 eligible files. A capped walk takes the first eligible files encountered in directory order and may miss entire branches.
 
 1. Run under the Windows account intended for indexing. It needs list and read access only. Use protected local temporary storage. On Windows the pilot rejects a network location for its temporary catalog. If needed, set `TMPDIR` to an existing private local folder outside the projects before launching.
-2. In the local library, open **Sources → Pilot → Project folder → Choose folder**. Prefer the original UNC project path. Only the desktop picker can authorize a path for the browser. Selecting a folder for the pilot does not authorize registration.
+2. In the local library, open **Manage → More → Pilot → Project folder → Choose folder**. Prefer the original UNC project path. Only the desktop picker can authorize a path for the browser. Selecting a folder for the pilot does not authorize registration.
 3. Optionally set **File and folder filters**. Use `dwg,dxf,pdf` for a drawing and plan check. Leave extensions blank to use all supported types. Skip obsolete folder names such as `Temp,Superseded`. These are exact case-insensitive names. Try [recognition rules](ORGANIZATION.md) if the drive has a consistent folder layout or project code. Start the pilot.
 4. Use **Cancel pilot** to stop early. Leaving the tab does not cancel a run. Return to **Pilot** to see progress. A blocked Windows network call may delay cancellation, the time limit or shutdown. Normal completion and cancellation remove temporary files. After a forced termination, ask the operator to check for abandoned `sitefile-pilot-` or `sitefile-fixture-` directories in the protected temporary location.
 5. Save each result before the next test. Record which share and filters it represents separately. Each new folder run requires a fresh selection. Nothing is automatically registered or scheduled.
@@ -54,7 +54,7 @@ An exit code of 0 indicates two complete passes with files in the rescan. A part
 
 - [ ] Resolve unexpected errors, changes and incomplete scans. Compare several representative folders and record their filters and account.
 - [ ] Follow [NETWORK.md](NETWORK.md) to register just one approved project in a test catalog. Compare first and repeat scan speed in **Sources**. Check network and disk load during both. Use [POSTGRES.md](POSTGRES.md) to test the intended server database.
-- [ ] Check a known Calvert County lot in **Properties** and compare its address, parcel ID and project number. Check suggested matches from different drives before accepting them. See [CALVERT.md](CALVERT.md).
+- [ ] Check a known lot from a downloaded Maryland county in **Properties → County directory** and compare its address, parcel ID and project number. Check suggested matches from different drives before accepting them. See [MARYLAND.md](MARYLAND.md).
 - [ ] In a disposable test tree, rename and restore a file and simulate an unavailable share. Check that a partial walk never marks unaffected files as missing. Never disconnect a production drive for this exercise.
 - [ ] Use [staff search](staff/README.md) with two Windows identities and different permissions. Verify excluded files stay hidden and an authorized user can open the original drawing in Civil 3D with Xrefs and data shortcuts intact.
 - [ ] Restore the catalog and uploaded files into a separate test environment. Verify a stored revision, a property assignment and an original linked path. Confirm separate backups for the originals.

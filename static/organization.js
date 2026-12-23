@@ -96,7 +96,7 @@ function propertyOverview(p) {
       </div><div id="propertyStats"></div>
     </div>
     ${p.map_account ? `<div class="buttons">
-      ${p.calvert_account ? `<a class="text countyLink" href="#calvert/${esc(p.calvert_account)}">View Calvert County record ${icon("right")}</a>` : ""}
+      ${p.map_account ? `<a class="text countyLink" href="#county/${esc(p.map_county)}/${esc(p.map_account)}">View ${esc(p.county||"county")} record ${icon("right")}</a>` : ""}
       <a class="text countyLink" href="#map/${esc(p.map_county)}/${esc(p.map_account)}">${icon("map")}View on map ${icon("right")}</a></div>` : ""}
     <details id="historyPanel"><summary>Document history</summary>
       <div id="historyBody"></div></details>

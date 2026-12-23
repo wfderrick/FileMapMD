@@ -1,6 +1,8 @@
 # Calvert County directory
 
-Open **Properties → Calvert County directory** in the operator console. The [live directory](http://127.0.0.1:8765/#calvert) uses a local snapshot. The [sample directory](http://127.0.0.1:8765/demo/#calvert) contains four fictional records and never contacts Maryland. Try **Heron Reach lot 14 block B** in the sample.
+This file remains so older links keep working. The operator console now covers all 24 Maryland jurisdictions. Use [MARYLAND.md](MARYLAND.md) for **Properties → County directory**, **Map → Layers & Counties**, `maryland.py`, and snapshot files.
+
+Open **Properties → County directory** and choose **Calvert**. The [live directory](http://127.0.0.1:8765/#county/calvert) uses a local snapshot. The [sample directory](http://127.0.0.1:8765/demo/#county/calvert) contains four fictional records and never contacts Maryland. Try **Heron Reach lot 14 block B** in the sample. Older `#calvert` links still open this directory.
 
 ## Search and review
 
@@ -10,19 +12,23 @@ Open **Properties → Calvert County directory** in the operator console. The [l
 - Company records match by Calvert tax account, including common formatting variants, on records marked Calvert or Calvert County and MD, Maryland or blank state. Verify unmatched company records for missing county or account information. Multiple matches remain separate. Counts reflect assigned documents and distinct nonblank project numbers.
 - **Add to properties** saves the tax account, address, available lot, block and section, plus an optional subdivision name you confirm. The directory keeps the legal description and reference data separate. Review the saved property, rescan the relevant sources, then check **Match review**. Public accounts alone never create company assignments.
 
+The same search and review steps apply to every other downloaded Maryland county. See [MARYLAND.md](MARYLAND.md).
+
 ## Refresh public records
 
 Use **Download directory** for the first snapshot and **Refresh directory** thereafter. The console must remain running. Searches use the last successful snapshot during a refresh. Cancellation takes effect between batches. If the network fails, the dataset changes mid-refresh or validation fails, the prior snapshot remains available. The display shows the last successful download and the portal dataset update date.
 
 The worker requests only fixed public fields from the [Maryland Open Data assessments dataset](https://opendata.maryland.gov/Business-and-Economy/Maryland-Real-Property-Assessments_Hidden-Property/ed4q-f8tm). Directory searches never leave the console. No owner names, company files or project details are requested or sent. The snapshot includes records without street addresses. Some details exist only in the legal description.
 
-To refresh from the command line in the repository, use the console's data directory.
+To refresh Calvert from the command line in the repository, use the console's data directory.
 
 ```powershell
 python -B maryland.py --refresh
 ```
 
-The cache is `calvert-directory.sqlite3` inside the local FileMapMD data directory. For a custom directory pass `--data-dir "D:\FileMapMDData"` or set `FILEMAPMD_DATA_DIR`. Both SQLite and PostgreSQL catalogs use this independent local cache. Each operator host needs its own copy. Refresh on the operator host after a migration. Keep databases on local disk. Refreshes never edit company properties, source files or document links.
+To refresh another jurisdiction, pass its slug, for example `python -B maryland.py --refresh --county montgomery`.
+
+The Calvert cache is `calvert-directory.sqlite3` inside the local FileMapMD data directory. Other counties use `{slug}-directory.sqlite3`. For a custom directory pass `--data-dir "D:\FileMapMDData"` or set `FILEMAPMD_DATA_DIR`. Both SQLite and PostgreSQL catalogs use this independent local cache. Each operator host needs its own copy. Refresh on the operator host after a migration. Keep databases on local disk. Refreshes never edit company properties, source files or document links.
 
 ## Look up a single account online
 

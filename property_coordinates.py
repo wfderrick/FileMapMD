@@ -10,6 +10,7 @@ import sqlite3
 import threading
 
 import maryland
+from library import tune_sqlite
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS property_coordinates (
@@ -49,6 +50,7 @@ def _insert(conn, directory, slug, stamp, by_account):
 
 def _read(path):
     conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    tune_sqlite(conn, readonly=True)
     conn.execute("BEGIN")
     return conn
 

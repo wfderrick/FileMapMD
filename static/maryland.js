@@ -166,7 +166,7 @@ async function refreshCounty(current,params) {
       results.innerHTML=`<div class="empty"><span class="tile">${icon("map")}</span>
         <h2>${data.status.running?"Preparing directory":"Download a Maryland county to search locally"}</h2>
         <p>Pick any of the 24 Maryland jurisdictions. Public records stay separate from company files.</p>
-        <a class="text" href="/demo/#calvert">Explore the sample directory ${icon("right")}</a></div>`;
+        <a class="text" href="/demo/#county/calvert">Explore the sample directory ${icon("right")}</a></div>`;
     }
     const start=(page-1)*data.limit;
     $("#count").textContent=data.total?(start+1).toLocaleString()+"–"+(start+data.items.length).toLocaleString()+" of "+plural(data.total,"account"):"";

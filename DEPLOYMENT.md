@@ -2,7 +2,7 @@
 
 Use one dedicated Windows server for the worker and a separate IIS application for staff. PostgreSQL can be local or on a managed database host. Start with one approved UNC subfolder and a small group of employees. The project files stay on their existing shares. Do not publish the Python console, its data directory or the repository through IIS.
 
-From the distribution, run commands in the server directory. Publish only the sibling portal directory. From source, use the repository root and build the IIS output as described in staff/README.md. Sources → Server in the local console reports evidence from the connected catalog. It cannot confirm IIS, task registration, delegation or access from a workstation.
+From the distribution, run commands in the server directory. Publish only the sibling portal directory. From source, use the repository root and build the IIS output as described in staff/README.md. **Manage → More → Server** in the local console reports evidence from the connected catalog. It cannot confirm IIS, task registration, delegation or access from a workstation.
 
 ## 1. Prepare an isolated catalog
 
@@ -30,7 +30,7 @@ For an existing SQLite library, follow POSTGRES.md and run the migration once be
 
 As catalog owner, run staff/search-view.sql followed by staff/grants.sql in the intended database. Use a fresh portal login if upgrading from a pilot with broader grants. The grants script adds privileges and does not remove old ones. Never share this credential with employees. The portal reads candidate metadata, file relationships, subdivision rules, health totals and the 50 newest audit records through five views. It can insert audit events and manage the signed-in user's saved searches and watches. It has no edit rights on the engineering records. Keep the portal login separate from the database owner and deny it any role that bypasses row-level security.
 
-For a Phase 12 upgrade, stop the previous worker and console, back up the database and managed files, then initialize the new catalog as above. Start the operator with the same data directory that holds the county snapshots. The operator fills the coordinate index when it first sees each snapshot, on directory refresh and on property changes. Check **Sources → Server**, reapply both SQL scripts before publishing the staff site, then restart the updated worker. Confirm the staff views are detected and complete the [two-account pilot](PHASE12.md). Keep the old application package and its matching backup together for rollback.
+For a Phase 12 upgrade, stop the previous worker and console, back up the database and managed files, then initialize the new catalog as above. Start the operator with the same data directory that holds the county snapshots. The operator fills the coordinate index when it first sees each snapshot, on directory refresh and on property changes. Check **Manage → More → Server**, reapply both SQL scripts before publishing the staff site, then restart the updated worker. Confirm the staff views are detected and complete the [two-account pilot](PHASE12.md). Keep the old application package and its matching backup together for rollback. Refresh downloaded counties from **Properties → County directory** or [MARYLAND.md](MARYLAND.md).
 
 ~~~powershell
 & $py -B worker.py add '\\fileserver\Surveys\Pilot' --name 'Pilot' --extensions dwg,dxf,pdf --interval-minutes 720

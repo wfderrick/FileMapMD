@@ -12,10 +12,13 @@ import threading
 import time
 import uuid
 
+from ajera import inherit_document
+from cad_tools import invalidate_missing as invalidate_missing_cad
 from catalog_folder import EXTENSIONS, IGNORED_NAMES, is_link
 from library import AppError, clean, positive, timestamp, validate_filename
 from matching import Matcher
 from organization import ADDITIONS, inspect_path
+from pdf_index import enqueue_changes, invalidate_missing
 from recognition import validate_rules
 
 
@@ -44,6 +47,7 @@ CREATE TABLE IF NOT EXISTS source_files (
     missing INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS source_files_status ON source_files(source_id,missing,version_id);
+CREATE INDEX IF NOT EXISTS source_files_generation ON source_files(source_id,seen,missing,version_id);
 """
 
 BATCH_SIZE = 100
@@ -337,7 +341,6 @@ class _Scan:
                 result, version, document = self.db.index_file(conn, path, info, facts=facts)
                 counts[result] += 1
                 self.matcher.suggest(conn, document, relative, facts)
-                from ajera import inherit_document
                 inherit_document(conn, self.db, document, path)
                 ids.append(version)
                 if path.suffix.lower() == ".pdf":
@@ -349,7 +352,6 @@ class _Scan:
                     WHERE version_id IN ({placeholders})""", ids).fetchone()
                 added, restored = len(ids) - existing[0], existing[1]
                 if pdfs:
-                    from pdf_index import enqueue_changes
                     returned = set()
                     if restored:
                         returned = {r[0] for r in conn.execute(f"""SELECT version_id FROM source_files
@@ -390,11 +392,9 @@ class _Scan:
             with self.db.connection(write=True) as conn:
                 self.guard(conn)
                 if missing:
-                    from pdf_index import invalidate_missing
                     conn.executemany("UPDATE source_files SET missing=1 WHERE version_id=?", missing)
                     invalidate_missing(self.db, conn, missing)
-                    import cad_tools
-                    cad_tools.invalidate_missing(self.db, conn, missing)
+                    invalidate_missing_cad(self.db, conn, missing)
                     conn.execute("UPDATE sources SET missing=missing+? WHERE id=?", (len(missing), self.sid))
 
     def finish(self, state):

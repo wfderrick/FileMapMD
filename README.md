@@ -6,7 +6,7 @@
 
 FileMapMD catalogs engineering files across project folders and Windows network shares. Existing Civil 3D drawings and their external references stay together. Run the local operator console with SQLite and Python, or use PostgreSQL with a background worker and a separate Windows staff search site.
 
-**Start with a small test project.** The local console has full catalog access. Keep it on a trusted administration machine. Everyday staff steps, pilot setup, and the full Windows Server installation are in this README. Specialized notes remain in [ORGANIZATION.md](ORGANIZATION.md), [PILOT.md](PILOT.md), [NETWORK.md](NETWORK.md), [POSTGRES.md](POSTGRES.md), [staff/README.md](staff/README.md), and [CALVERT.md](CALVERT.md).
+**Start with a small test project.** The local console has full catalog access. Keep it on a trusted administration machine. Everyday staff steps, pilot setup, and the full Windows Server installation are in this README. Specialized notes remain in [ORGANIZATION.md](ORGANIZATION.md), [PILOT.md](PILOT.md), [NETWORK.md](NETWORK.md), [POSTGRES.md](POSTGRES.md), [staff/README.md](staff/README.md), and [MARYLAND.md](MARYLAND.md).
 
 This README is the main guide for **FileMapMD**, the company catalog for engineering project files. It is written for two groups at once:
 
@@ -32,7 +32,7 @@ This guide matches the current operator console: **Map**, **Properties**, **File
 9. [Development](#9-development)
 
 
-**Upgrading from FileMap or Sitefile.** FileMapMD is the Maryland-focused name for this catalog. Existing `FILEMAP_*` and `SITEFILE_*` environment variables, the `Start FileMap.cmd` and `Start Sitefile.cmd` launchers, scheduled task names such as `Sitefile-Worker`, the PostgreSQL `sitefile` schema, and internal modules such as `sitefile_postgres.py` continue to work. New setups should use `FILEMAPMD_*` variables and **Start FileMapMD.cmd**. If more than one name is set, `FILEMAPMD_*` wins, then `FILEMAP_*`, then `SITEFILE_*`.
+**Upgrading from FileMap or Sitefile.** FileMapMD is the Maryland-focused name for this catalog. Existing `FILEMAP_*` and `SITEFILE_*` environment variables, scheduled task names such as `Sitefile-Worker`, the PostgreSQL `sitefile` schema, and internal modules such as `sitefile_postgres.py` continue to work. New setups should use `FILEMAPMD_*` variables and **Start FileMapMD.cmd**. If more than one name is set, `FILEMAPMD_*` wins, then `FILEMAP_*`, then `SITEFILE_*`.
 
 The operator console uses a dark appearance by default, with Maryland flag gold and red accents. Property data can be downloaded for all 24 Maryland jurisdictions: the 23 counties plus Baltimore City.
 
@@ -194,7 +194,7 @@ Map backgrounds: **Plain** uses local data only. **Road** needs online mode. **S
 
 When adding a property by hand, **Properties → Add property** also offers **Look up a Calvert County account**. Enter the two-digit district and six-digit account. FileMapMD sends only those numbers to Maryland Open Data. Review the returned address before saving.
 
-The county directory and map can download, search, and plot property data for every Maryland county and Baltimore City. Calvert single-account lookup remains in [CALVERT.md](CALVERT.md).
+The county directory and map can download, search, and plot property data for every Maryland county and Baltimore City. Directory refresh, map layers, and Calvert single-account lookup are in [MARYLAND.md](MARYLAND.md). Older Calvert-only links still open [CALVERT.md](CALVERT.md).
 
 #### Prior work near this lot
 
@@ -332,7 +332,7 @@ Optional later:
 ### 3.2 Start FileMapMD
 
 1. Copy or clone this repository to a local folder, for example `C:\FileMapMD`.
-2. Double-click **Start FileMapMD.cmd**. **Start FileMap.cmd** and **Start Sitefile.cmd** still launch the same console.
+2. Double-click **Start FileMapMD.cmd**.
 3. Keep the console open. The default address is [http://127.0.0.1:8765/](http://127.0.0.1:8765/).
 4. If the port is busy, start on another port:
 
@@ -801,7 +801,7 @@ Release checks: [DEPLOYMENT.md](DEPLOYMENT.md), [PHASE12.md](PHASE12.md), [staff
 | OCR is slow or loads the file server | OCR opens PDF bytes, one file at a time, including over SMB | Keep OCR opt-in. Use **Embedded text only** for most folders. Schedule OCR at night. Increase delay between files. |
 | Watcher misses changes or health reports lost events | Windows directory-change buffer overflow on busy shares | Exclude temp and autosave folders. Allow the automatic full reconciliation scan. Keep scheduled full scans for important roots. |
 | Files marked **Missing** after a rename | FileMapMD indexes paths. A rename looks like a new path plus a missing old path | Rescan, review the new path, and do not assume a revision link. Restore the old path if old links must keep working. |
-| County map empty or stale | Directory never downloaded, refresh failed, or **Cache only** / `FILEMAPMD_MAP_OFFLINE=1` | On **Map → Layers & Counties**, download or **Refresh**. On **Properties → County directory**, use **Download directory** or **Refresh directory**. Command line: `python -B maryland.py --refresh`. |
+| County map empty or stale | Directory never downloaded, refresh failed, or **Cache only** / `FILEMAPMD_MAP_OFFLINE=1` | On **Map → Layers & Counties**, download or **Refresh**. On **Properties → County directory**, use **Download directory** or **Refresh directory**. Command line: `python -B maryland.py --refresh --county calvert`. |
 | Match suggestions look wrong after adding properties | Scan ran before the property existed | Rescan the source, then open **Match review**. |
 | Ajera import assigns the wrong town | Billing address was mapped as the site address | Preview the sheet again. Map **Site / project address** separately from **Billing address (not used for matching)**. Re-import to update the job. Review folder suggestions before assigning. |
 | Re-import created confusion | Job numbers differ only by punctuation or a `Job` prefix | FileMapMD matches jobs by a normalized job key. Check the preview mapping for **Job / project number**. |
@@ -861,7 +861,8 @@ Maintenance rhythm for a server library:
 | [PILOT.md](PILOT.md) | Read-only scan tests |
 | [NETWORK.md](NETWORK.md) | Shared-folder registration and a separate worker |
 | [ORGANIZATION.md](ORGANIZATION.md) | Recognition rules, match review, health reports, upgrades |
-| [CALVERT.md](CALVERT.md) | Calvert directory refresh and single-account lookup |
+| [MARYLAND.md](MARYLAND.md) | All 24 Maryland jurisdictions, county directory refresh, map layers, and Calvert single-account lookup |
+| [CALVERT.md](CALVERT.md) | Compatibility notes for older Calvert directory links |
 | [PDF.md](PDF.md) | PDF text, OCR, limits, and forgetting indexed text |
 | [CAD.md](CAD.md) | Drawing reader, Civil 3D launch, optional palette |
 | [POSTGRES.md](POSTGRES.md) | SQLite to PostgreSQL migration |

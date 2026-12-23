@@ -1,20 +1,20 @@
 # Pilot a shared engineering archive
 
-This release is a pilot. Default scans index file metadata and links. [PDF text and OCR](PDF.md) can be enabled separately for approved files. FileMapMD leaves source files and Civil 3D references in place. Operators can [inspect selected DWG and DXF files](CAD.md) independently of folder scans. Each source can have its own settings. An interactive map is outside this release.
+This release is a pilot. Default scans index file metadata and links. [PDF text and OCR](PDF.md) can be enabled separately for approved files. FileMapMD leaves source files and Civil 3D references in place. Operators can [inspect selected DWG and DXF files](CAD.md) independently of folder scans. Each source can have its own settings. The operator console includes an interactive Maryland parcel map. See [MARYLAND.md](MARYLAND.md).
 
 ## Choose a small first project
 
-Start FileMapMD and open **Explore sample library → Sources** before connecting a real folder. Verify the two fictional sources and review their suggested matches. Changes here are temporary.
+Start FileMapMD and open **Explore sample library**, then **Manage → Sources**, before connecting a real folder. Verify the two fictional sources and review their suggested matches. Changes here are temporary.
 
 For a company pilot, start with a representative project on a single share. Select one with site plans, house locations, survey data, and Civil 3D dependencies. Have the server administrator choose the source identity, a protected local data directory outside Git, and a recoverable backup location. The indexer needs read and directory-list access to the project. It does not need write access there.
 
 The Python operator console binds to loopback. Use a trusted machine with restricted local logins. Its upload, download, source and review tools have full catalog privileges. Do not publish or proxy this interface for other staff. The optional [staff site](staff/README.md) is a separate read-only application.
 
-Before registering a folder, use **Sources → Pilot** or the independent [pilot CLI](PILOT.md) to check the scan rules and timings without adding records to the catalog. Once registered, a source card shows the completed worker run’s elapsed time, average files per second, unchanged files and skips.
+Before registering a folder, use **Manage → More → Pilot** or the independent [pilot CLI](PILOT.md) to check the scan rules and timings without adding records to the catalog. Once registered, a source card shows the completed worker run’s elapsed time, average files per second, unchanged files and skips.
 
 ## Register sources
 
-In **Sources → Add source**, select an approved folder using the desktop picker on the host running FileMapMD. Use canonical UNC paths such as `\\fileserver\Surveys\Calvert`. If the server lacks an interactive desktop use the CLI below. A saved source can have these settings.
+In **Manage → Sources → Add source**, select an approved folder using the desktop picker on the host running FileMapMD. Use canonical UNC paths such as `\\fileserver\Surveys\Calvert`. If the server lacks an interactive desktop use the CLI below. A saved source can have these settings.
 
 | Setting | Effect |
 | --- | --- |

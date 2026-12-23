@@ -13,7 +13,7 @@ The staff site is a separate ASP.NET Core application for IIS on Windows. It pro
 
 ## Prerequisites for an administrator
 
-1. Configure an isolated [PostgreSQL catalog](../POSTGRES.md) and index a small permitted project via **Sources**. The staff site reads registered linked files only. Stored uploads, ad hoc links outside registered sources, missing records, and sources marked disabled, offline or error are excluded.
+1. Configure an isolated [PostgreSQL catalog](../POSTGRES.md) and index a small permitted project via **Manage → Sources**. The staff site reads registered linked files only. Stored uploads, ad hoc links outside registered sources, missing records, and sources marked disabled, offline or error are excluded.
 2. Upgrade the operator and worker first. Opening the upgraded operator creates the issue, relationship, deliverable and coordinate tables. Refresh the desired local county directories there. As database owner apply [search-view.sql](search-view.sql), then [grants.sql](grants.sql) for a dedicated non-owner portal login. Repeat both scripts when upgrading an existing staff site. Use the actual login name in the grants script. Never use the catalog writer's credentials or a role with inherited writer, owner, superuser or `BYPASSRLS` privileges.
 3. Prepare IIS with the .NET 10 Hosting Bundle, HTTPS binding, and Windows Authentication. Disable anonymous authentication for this app. Use in-process hosting. See [Microsoft's Windows authentication guidance](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/windowsauth?view=aspnetcore-10.0).
 4. Publish the site using the .NET 10 SDK from the repository root. Deploy the published directory, separate from the Python console and all library data.

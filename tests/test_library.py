@@ -130,6 +130,15 @@ class LibraryTests(unittest.TestCase):
             self.db.open_version(version["id"])
         self.assertEqual(self.matches(), {doc_id})
 
+    def test_sqlite_tuning_and_unassigned_index(self):
+        with self.db.connection() as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+            self.assertEqual(conn.execute("PRAGMA synchronous").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA temp_store").fetchone()[0], 2)
+            names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            self.assertIn("documents_unassigned", names)
+            self.assertIn("source_files_generation", names)
+
 
 if __name__ == "__main__":
     unittest.main()

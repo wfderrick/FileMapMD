@@ -8,6 +8,7 @@ import datetime as dt
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sqlite3
 import struct
@@ -19,9 +20,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import uuid
 
-from calvert import account_id
 from filemap_env import setting
-from library import AppError, CATEGORIES, clean, positive
+from library import AppError, CATEGORIES, clean, positive, tune_sqlite
 import maryland
 
 EARTH_RADIUS_FT = 20_902_231.0
@@ -394,7 +394,7 @@ class _SqlSnapshot:
         self.county_short = maryland.COUNTIES[county_slug]["short"]
         self.refreshed = refreshed
         self.demo = False
-        with closing(sqlite3.connect(path, timeout=5)) as conn:
+        with closing(_county_connect(path)) as conn:
             row = conn.execute("SELECT total, bounds, coords FROM map_cache WHERE key='bg'").fetchone()
             if row:
                 self.total = row[0]
@@ -443,7 +443,7 @@ class _SqlSnapshot:
         }
 
     def _connect(self):
-        return sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        return _county_connect(self.path)
 
     def read_view(self, stack):
         # Share the immutable coordinate buffer, never a connection across requests.
@@ -620,12 +620,10 @@ def _load_snapshot(directory):
     return _SqlSnapshot(directory.path, directory.county_slug, status["refreshed"])
 
 
-def _normalize_pan(value: str) -> str:
-    compact = re.sub(r"[\s.-]", "", value or "")
-    try:
-        return account_id(compact)
-    except ValueError:
-        return ""
+def _county_connect(path):
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    tune_sqlite(conn, readonly=True)
+    return conn
 
 
 def batches(values, size=400):
@@ -649,7 +647,18 @@ def property_rows(conn, allowed):
             WHERE replace(replace(replace(trim(parcel_id),'-',''),'.',''),' ','') IN ({placeholders})""", batch)
 
 
-_property_rows = property_rows
+def _catalog_stamp(db):
+    with db.connection() as conn:
+        props = conn.execute("SELECT count(*), coalesce(max(updated_at),'') FROM properties").fetchone()
+        docs = conn.execute("SELECT count(*), coalesce(max(updated_at),'') FROM documents").fetchone()
+        missing = conn.execute("SELECT coalesce(sum(missing),0) FROM source_files").fetchone()[0]
+        pending = conn.execute("SELECT count(*) FROM match_candidates WHERE decision='pending'").fetchone()[0]
+        failed = conn.execute("SELECT count(*) FROM pdf_jobs WHERE state='failed'").fetchone()[0]
+        projects = tuple(conn.execute("SELECT project_key, state FROM project_states ORDER BY project_key"))
+        sources = tuple(conn.execute("SELECT id, state FROM sources ORDER BY id"))
+        from matching import revision
+        return (props[0], props[1], docs[0], docs[1], missing, pending, failed, projects, sources,
+                revision(conn), dt.date.today().isoformat())
 
 
 def _property_metrics(db, active_days: int, demo: bool, snaps, allowed=None):
@@ -696,7 +705,7 @@ def _property_metrics(db, active_days: int, demo: bool, snaps, allowed=None):
                         if pid not in by_key[key]:
                             by_key[key].append(pid)
         else:
-            for row in _property_rows(conn, allowed):
+            for row in property_rows(conn, allowed):
                 slug = maryland.county_slug_for_property(row)
                 if not slug or slug not in snap_map:
                     continue
@@ -1083,6 +1092,7 @@ class MapService:
         self._cache_key = None
         self._snapshot = None
         self._county_cache = {}
+        self._metrics_cache = {}
         self._offline_file = db.data_dir / "map-offline"
         self.force_offline = setting("MAP_OFFLINE") == "1"
         self.offline = self.force_offline or self._offline_file.exists()
@@ -1269,24 +1279,29 @@ class MapService:
         if not root.exists():
             return
         resolved_root = root.resolve()
-        for dirpath, _dirnames, filenames in os.walk(resolved_root, followlinks=False):
-            dp = os.path.realpath(dirpath)
-            if not dp.startswith(str(resolved_root)):
+        stack = [resolved_root]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                                continue
+                            if not entry.is_file(follow_symlinks=False) or entry.name.endswith(".tmp"):
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        rel = os.path.relpath(entry.path, resolved_root)
+                        layer = rel.split(os.sep, 1)[0]
+                        if layer in CACHE_LAYERS:
+                            yield entry.path, layer, st.st_size, st.st_atime
+            except OSError:
                 continue
-            for name in filenames:
-                if name.endswith(".tmp"):
-                    continue
-                full = os.path.join(dp, name)
-                if os.path.islink(full):
-                    continue
-                try:
-                    st = os.stat(full)
-                except OSError:
-                    continue
-                rel = os.path.relpath(full, resolved_root)
-                layer = rel.split(os.sep, 1)[0]
-                if layer in CACHE_LAYERS:
-                    yield full, layer, st.st_size, st.st_atime
 
     def prune_cache(self, max_bytes: int | None = None):
         """Evict least-recently-used cached tiles/polygons when over the cap."""
@@ -1415,7 +1430,7 @@ class MapService:
                 uncovered.append(slug)
                 continue
             try:
-                with closing(sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+                with closing(_county_connect(d.path)) as conn:
                     has_info = conn.execute("SELECT 1 FROM sqlite_master WHERE name='gis_info'").fetchone()
                     if not has_info:
                         uncovered.append(slug)
@@ -1472,7 +1487,7 @@ class MapService:
             return None
         try:
             clat, clon = float(lat), float(lon)
-            with closing(sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            with closing(_county_connect(d.path)) as conn:
                 if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='gis_info'").fetchone():
                     return None
                 info = conn.execute("SELECT total, refreshed FROM gis_info LIMIT 1").fetchone()
@@ -1514,7 +1529,7 @@ class MapService:
                 uncovered_slugs.add(slug)
                 continue
             try:
-                with closing(sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+                with closing(_county_connect(d.path)) as conn:
                     has = conn.execute(
                         "SELECT total FROM polygon_info LIMIT 1"
                     ).fetchone() if conn.execute(
@@ -1542,7 +1557,7 @@ class MapService:
         if not d.path.exists():
             return None
         try:
-            with closing(sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            with closing(_county_connect(d.path)) as conn:
                 if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='polygons'").fetchone():
                     return None
                 row = conn.execute("SELECT geom FROM polygons WHERE account=? LIMIT 1", (pan,)).fetchone()
@@ -1684,6 +1699,27 @@ class MapService:
     def _active_days(self) -> int:
         return DEMO_ACTIVE_DAYS if self.directory.demo else DEFAULT_ACTIVE_DAYS
 
+    def _metrics(self, snaps, allowed=None):
+        snap_map = snaps if isinstance(snaps, dict) else {"calvert": snaps}
+        snap_key = tuple(sorted(
+            (slug, getattr(snap, "refreshed", ""), getattr(snap, "total", 0))
+            for slug, snap in snap_map.items()
+        ))
+        allowed_key = None if allowed is None else tuple(
+            (slug, tuple(sorted(pans))) for slug, pans in sorted(allowed.items())
+        )
+        key = (_catalog_stamp(self.db), self._active_days(), self.directory.demo, snap_key, allowed_key)
+        with self._lock:
+            cached = self._metrics_cache.get(key)
+            if cached is not None:
+                return cached
+        result = _property_metrics(self.db, self._active_days(), self.directory.demo, snaps, allowed)
+        with self._lock:
+            if len(self._metrics_cache) > 32:
+                self._metrics_cache.clear()
+            self._metrics_cache[key] = result
+        return result
+
     def background_bytes(self, county: str = "calvert") -> bytes:
         slug = county if county in maryland.COUNTIES else "calvert"
         return self._get_county_snapshot(slug).bg_bytes
@@ -1695,7 +1731,7 @@ class MapService:
         if category_filter and category_filter not in (*CATEGORIES, "CAD"):
             raise AppError("Invalid document category filter.")
         snap_map = {slug: self._get_county_snapshot(slug) for slug in slugs}
-        overlay, _ = _property_metrics(self.db, self._active_days(), self.directory.demo, snap_map)
+        overlay, _ = self._metrics(snap_map)
         counts = Counter({s: 0 for s in STATUS_ORDER})
         cat_counts = Counter()
         total = 0
@@ -1748,11 +1784,9 @@ class MapService:
             views[slug] = snap.read_view(stack) if isinstance(snap, _SqlSnapshot) and snap.total else snap
         return views
 
-    _read_views = read_views
-
     def viewport(self, params):
         with ExitStack() as stack:
-            views = self._read_views(self._parse_counties(params), stack)
+            views = self.read_views(self._parse_counties(params), stack)
             return self._viewport(params, [(s, sn) for s, sn in views.items() if sn.total])
 
     def _viewport(self, params, snaps):
@@ -1786,7 +1820,7 @@ class MapService:
             if not overlapping:
                 return {"items": [], "public": [], "total_in_view": 0, "truncated": False, "matches": 0}
             snap_map = overlapping
-        overlay, _ = _property_metrics(self.db, self._active_days(), self.directory.demo, snap_map)
+        overlay, _ = self._metrics(snap_map)
         records = {}
         for slug, sn in snaps:
             if isinstance(sn, _SqlSnapshot):
@@ -1923,7 +1957,7 @@ class MapService:
         if target_county and target_county not in slugs:
             slugs.append(target_county)
         with ExitStack() as stack:
-            snaps = self._read_views(slugs, stack)
+            snaps = self.read_views(slugs, stack)
             return self._parcel(params, limit, target_county, snaps)
 
     def _parcel(self, params, limit, target_county, snaps):
@@ -1980,7 +2014,7 @@ class MapService:
                                                    rec["parcel_id"] if s == slug else "", radius_ft):
                 allowed[s].add(other["parcel_id"])
                 nearby.append((s, dist, other))
-        overlay, props = _property_metrics(self.db, self._active_days(), self.directory.demo, snaps, allowed)
+        overlay, props = self._metrics(snaps, allowed)
         result = self._parcel_payload(snaps[slug], {pan: v for (s, pan), v in overlay.items() if s == slug},
                                       props, rec, radius_ft)
         items = []
