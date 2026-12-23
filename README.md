@@ -2,6 +2,8 @@
 
 Sitefile catalogs engineering files across project folders and Windows network shares. Existing Civil 3D drawings and their external references stay together. Run the local operator console with SQLite and Python, or use PostgreSQL with a background worker and a separate Windows staff search site.
 
+**Start here:** [User and Installation Guide](USER_AND_INSTALLATION_GUIDE.md). It covers everyday use for office staff and full installation for whoever maintains the app. It supersedes [Overview and Installation Guide Beta.md](Overview%20and%20Installation%20Guide%20Beta.md). Specialized deep-dive notes remain in the documents linked below.
+
 **Start with a small test project.** The local console has full catalog access. Keep it on a trusted administration machine. See [Recognition and property organization](ORGANIZATION.md), [Read-only pilot](PILOT.md), [Network pilot](NETWORK.md), [PostgreSQL migration](POSTGRES.md), [Windows staff search](staff/README.md), and [Calvert property lookup](CALVERT.md).
 
 **Upgrading a library?** Back up first and stop older workers. Starting this version upgrades the schema. For legacy records run `python -B worker.py enrich` with the library's settings, then rescan registered sources to refresh suggestions. See [the upgrade guide](ORGANIZATION.md#upgrade-an-existing-library).

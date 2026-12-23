@@ -1,5 +1,7 @@
 ﻿# Sitefile Enterprise Deployment Guide
-### Local On-Site Windows SMB Server Â· ~30 Employees Â· 10 Mapped Drives Ã— 10 TB (100 TB Total)
+### Local On-Site Windows SMB Server · ~30 Employees · 10 Mapped Drives × 10 TB (100 TB Total)
+
+> **Superseded.** Use the [User and Installation Guide](USER_AND_INSTALLATION_GUIDE.md) as the current user and installation guide. This beta document is kept for the older 100 TB capacity notes. Specialized deep-dive documents such as [DEPLOYMENT.md](DEPLOYMENT.md), [NETWORK.md](NETWORK.md), and [POSTGRES.md](POSTGRES.md) remain in force.
 
 > [!NOTE]
 > **Native compatibility confirmed:** Because your firm runs a local on-site Windows SMB file server with shared drives mapped under **This PC**, Sitefile's indexer (`worker.py`), incremental change monitor (`changes.py`), and Windows-authenticated staff portal (`staff/Search.cs`) all work natively out of the box.
