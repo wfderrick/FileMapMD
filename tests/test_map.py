@@ -328,6 +328,15 @@ class MapHttpTests(unittest.TestCase):
         for asset in ("/map.js", "/map.css"):
             _, body = self.get(asset)
             self.assertTrue(body)
+        _, map_js = self.get("/map.js")
+        _, map_css = self.get("/map.css")
+        self.assertIn(b"MAP_LOT_LINE", map_js)
+        self.assertIn(b"rgba(200, 16, 46, 0.92)", map_js)
+        self.assertIn(b"rgba(255, 77, 90, 0.96)", map_js)
+        self.assertIn(b"mapLotStroke", map_js)
+        self.assertIn(b"mapLotSwatch", map_js)
+        self.assertIn(b".mapLotSwatch", map_css)
+        self.assertIn(b"var(--md-red-2)", map_css)
         # Empty live library has no county snapshot yet.
         _, raw_live = self.get("/api/map/summary")
         live = json.loads(raw_live)

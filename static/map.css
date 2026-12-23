@@ -48,6 +48,7 @@
 .mapLayerSwitch button[aria-pressed="true"] {background:var(--md-gold);color:#0B0C0E}
 .mapLabelsToggle {display:inline-flex;align-items:center;gap:6px;background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;padding:0 8px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none;cursor:pointer}
 .mapLabelsToggle input {accent-color:var(--ink);margin:0}
+.mapLotSwatch {width:16px;height:0;border-top:2px solid var(--md-red-2);display:inline-block;flex:none}
 .mapMenuWrap {position:relative}
 .mapMenuBtn {background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;padding:0 9px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none}
 .mapMenuBtn:hover,.mapMenuBtn[aria-expanded="true"] {background:var(--page);border-color:#d0d0d4}

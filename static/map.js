@@ -278,6 +278,29 @@ const MAP_POLY_RGB = {
   active: "29,111,214",
   previous: "13,138,100",
 };
+// Maryland-flag red lot lines. Brighter on satellite so they stay crisp over imagery.
+const MAP_LOT_LINE = {
+  plain: "rgba(214, 40, 57, 0.94)",
+  road: "rgba(200, 16, 46, 0.92)",
+  satellite: "rgba(255, 77, 90, 0.96)",
+};
+const MAP_LOT_HOVER = {
+  plain: "#F04455",
+  road: "#E23A4A",
+  satellite: "#FF6B76",
+};
+const MAP_LOT_SELECTED = {
+  plain: "#FF3B4A",
+  road: "#FF3B4A",
+  satellite: "#FF6B76",
+};
+
+function mapLotStroke(st, kind) {
+  const key = st.basemap === "satellite" ? "satellite" : st.basemap === "road" ? "road" : "plain";
+  if (kind === "hover") return MAP_LOT_HOVER[key];
+  if (kind === "selected") return MAP_LOT_SELECTED[key];
+  return MAP_LOT_LINE[key];
+}
 
 function mapGetOverlayMeta(st, layer, z, mx, my) {
   const key = `ovm/${layer}/${z}/${mx}/${my}?offline=${offlineFlag(st)}`;
@@ -789,12 +812,12 @@ function mapDraw(st) {
         const rgb = MAP_POLY_RGB[status];
         ctx.fillStyle = `rgba(${rgb}, ${isSat ? 0.28 : 0.22})`;
         ctx.fill();
-        ctx.strokeStyle = `rgba(${rgb}, 0.92)`;
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = mapLotStroke(st);
+        ctx.lineWidth = 1.55;
         ctx.stroke();
       } else {
-        ctx.strokeStyle = isSat ? "rgba(255, 240, 175, 0.58)" : isRoad ? "rgba(234, 170, 0, 0.38)" : "rgba(197, 200, 208, 0.42)";
-        ctx.lineWidth = isSat ? 1.0 : 0.9;
+        ctx.strokeStyle = mapLotStroke(st);
+        ctx.lineWidth = isSat ? 1.25 : 1.15;
         ctx.stroke();
       }
     }
@@ -807,10 +830,10 @@ function mapDraw(st) {
     if (hPoly) {
       ctx.save();
       mapTracePolygon(st, ctx, hPoly.g, w, h);
-      ctx.fillStyle = isSat ? "rgba(234, 170, 0, 0.28)" : "rgba(234, 170, 0, 0.18)";
+      ctx.fillStyle = isSat ? "rgba(255, 77, 90, 0.26)" : "rgba(214, 40, 57, 0.20)";
       ctx.fill();
-      ctx.strokeStyle = isSat ? "#F2B705" : "#EAAA00";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = mapLotStroke(st, "hover");
+      ctx.lineWidth = 2.2;
       ctx.stroke();
       ctx.restore();
     }
@@ -819,13 +842,12 @@ function mapDraw(st) {
   // Highlight selected parcel exact boundary polygon (works even from search/zoom out)
   const selShape = st.selectedShape || (st.selected && polys.find(poly => shapeKey(poly) === parcelKey(st.selected.parcel)));
   if (selShape && st.selected) {
-    const rgb = MAP_POLY_RGB[st.selected.status];
     ctx.save();
     mapTracePolygon(st, ctx, selShape.g, w, h);
-    ctx.fillStyle = "rgba(234, 170, 0, 0.28)";
+    ctx.fillStyle = isSat ? "rgba(255, 59, 74, 0.30)" : "rgba(200, 16, 46, 0.24)";
     ctx.fill();
-    ctx.strokeStyle = "#EAAA00";
-    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = mapLotStroke(st, "selected");
+    ctx.lineWidth = 2.8;
     ctx.stroke();
     ctx.restore();
   }
@@ -1623,7 +1645,8 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
             <input type="checkbox" data-map-labels ${initialLabels ? "checked" : ""}>Labels
           </label>
           <label class="mapLabelsToggle" title="Show parcel boundary lot lines when zoomed in">
-            <input type="checkbox" data-map-lots ${initialLots ? "checked" : ""}>Lots
+            <input type="checkbox" data-map-lots ${initialLots ? "checked" : ""}>
+            <i class="mapLotSwatch" aria-hidden="true"></i>Lots
           </label>
           <div class="mapMenuWrap">
             <button type="button" class="mapMenuBtn" data-layers-btn aria-expanded="false">Layers &amp; Counties</button>
