@@ -1226,6 +1226,7 @@ function mapRenderInspector(st, data) {
       ${neighborsHtml}
     </div>
   </div>`;
+  if (window.innerWidth <= 1020) panel.scrollIntoView({behavior: "smooth", block: "start"});
 
   $("[data-map-close]", panel).onclick = () => {
     ++st.selectionRequest;
@@ -1542,7 +1543,7 @@ function mapBindCanvas(st) {
 async function mapPage(container, initialAccount = "", initialCounty = "") {
   mapDestroy();
   const current = requestId;
-  container.innerHTML = `<div class="mapLoading"><p>Loading parcel map…</p></div>`;
+  container.innerHTML = `<div class="mapLoading" role="status"><span class="spinner" aria-hidden="true"></span><p>Loading parcel map…</p></div>`;
   let summary;
   try {
     const available = (await request("counties")).items.filter(c => c.downloaded);

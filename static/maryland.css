@@ -8,6 +8,7 @@
 .countyHead {font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#516a6c;background:#f3f7f7;font-weight:600}
 .countyRow {border-top:1px solid var(--rule);font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
 .countyRow:hover,.countyRow:focus-visible,.countyCompany:hover {background:#f1faf6}
+.countyTable {box-shadow:var(--shadow,0 2px 4px #14394d05)}
 .countyRow:focus-visible {outline-offset:-3px}
 .countyRow>span {min-width:0}
 .countyRow strong {font-size:15px}

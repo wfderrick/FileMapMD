@@ -107,6 +107,9 @@ async function refresh() {
   const current=++requestId;
   const params=filters();
   $("#exportCsv").disabled=true;
+  $("#results").classList.add("isLoading");
+  $("#results").setAttribute("aria-busy","true");
+  if(!$("#results").childElementCount) $("#results").innerHTML='<div class="loadingState" role="status"><span class="spinner" aria-hidden="true"></span>Loading library…</div>';
   if(section==="calvert")return refreshCounty(current,params);
   const active=fields.slice(0,-1).filter(k=>params.has(k));
   const extra=active.filter(k=>!["category","format"].includes(k)).length + Number(params.get("property_id")==="none");
@@ -134,7 +137,7 @@ async function refresh() {
     } else if(view==="grid") {
       $("#results").innerHTML='<div class="cards">'+data.items.map(docCard).join("")+'</div>';
     } else {
-      $("#results").innerHTML='<div class="table"><table><thead><tr><th>Document</th><th>Property</th><th>Document type</th><th>Project no.</th><th>Document date</th><th aria-label="Actions"></th></tr></thead><tbody>'+
+      $("#results").innerHTML='<div class="table'+(section==="property"?" propertyScoped":"")+'"><table><thead><tr><th>Document</th><th>Property</th><th>Document type</th><th>Project no.</th><th>Document date</th><th aria-label="Actions"></th></tr></thead><tbody>'+
         data.items.map(docRow).join("")+"</tbody></table></div>";
     }
     const start=(data.page-1)*data.limit;
@@ -142,9 +145,17 @@ async function refresh() {
     if(section==="properties"&&!demo)$("#count").innerHTML+=(data.total?" · ":"")+'<a class="text" href="#calvert">Calvert lookup &amp; missing coordinates</a>';
     $("#pager").innerHTML=data.total<=data.limit?"":'<button class="secondary" data-page="-1" '+(page===1?"disabled":"")+'>'+icon("left")+'Previous</button><button class="secondary" data-page="1" '+(page*data.limit>=data.total?"disabled":"")+'>Next'+icon("right")+'</button>';
   } catch(e) {if(current===requestId) renderError(e);}
+  finally {
+    if(current===requestId){
+      $("#results").classList.remove("isLoading");
+      $("#results").removeAttribute("aria-busy");
+    }
+  }
 }
 function renderError(e) {
-  $("#results").innerHTML='<div class="empty"><h2>Unable to load library</h2><p>'+esc(e.message)+'</p><button class="secondary" data-retry>Retry</button></div>';
+  $("#results").classList.remove("isLoading");
+  $("#results").removeAttribute("aria-busy");
+  $("#results").innerHTML='<div class="empty errorState"><span class="tile">'+icon("help")+'</span><h2>Unable to load library</h2><p>'+esc(e.message)+'</p><button class="secondary" data-retry>Retry</button></div>';
   $("#count").textContent="";
   $("#pager").innerHTML="";
 }
@@ -178,11 +189,13 @@ function download(d,button=false) {
   return '<a class="'+(button?"primary":"icon")+'" href="'+apiBase+'files/'+(d.version_id||d.id)+'" title="Download '+esc(d.filename)+'" aria-label="Download '+esc(d.filename)+'">'+icon("download")+(button?"Download":"")+'</a>';
 }
 function docLink(d) {
+  const meta=[d.storage==="link"?"Linked":"Stored copy",d.size?fmtSize(d.size):"",d.revision&&"Rev "+d.revision].filter(Boolean).join(" · ");
   return '<button class="doclink" data-doc="'+d.id+'" data-hit="'+(d.pdf_hit?.number||"")+'" title="'+esc(d.title)+'">'+fileIcon(d)+
-    '<span class="clip"><strong>'+esc(d.title)+'</strong><small>'+(d.storage==="link"?icon("link"):"")+(d.missing?'<b class="missing">Missing · </b>':"")+esc(d.filename)+'</small>'+pdfSnippet(d.pdf_hit)+'</span></button>';
+    '<span class="clip"><strong>'+esc(d.title)+'</strong><small>'+(d.storage==="link"?icon("link"):"")+(d.missing?'<b class="missing">Missing · </b>':"")+esc(d.filename)+'</small>'+(meta?'<small class="docMeta">'+esc(meta)+'</small>':"")+pdfSnippet(d.pdf_hit)+'</span></button>';
 }
 function propLink(d) {
-  return d.property_id?'<a class="address" href="#property/'+d.property_id+'"><span>'+esc(street(d))+'</span><small>'+esc(place(d))+'</small></a>':'<span class="muted">Unassigned</span>';
+  const extra=[place(d),d.parcel_id,d.county].filter(Boolean).join(" · ");
+  return d.property_id?'<a class="address" href="#property/'+d.property_id+'"><span>'+esc(street(d))+'</span><small>'+esc(extra)+'</small></a>':'<span class="unassigned">Unassigned</span>';
 }
 function docRow(d) {
   return '<tr data-row="'+d.id+'"><td>'+docLink(d)+'</td><td>'+propLink(d)+'</td><td>'+tag(d)+'</td><td>'+
@@ -193,8 +206,11 @@ function docCard(d) {
     '</div><div class="cardBottom">'+tag(d)+'<div class="rowActions">'+star(d)+download(d)+'</div></div></article>';
 }
 function propCard(p) {
+  const loc=[place(p),p.county].filter(Boolean).join(" · ");
   return '<a class="card propCard" href="#property/'+p.id+'"><div class="cardTop"><span class="tile">'+icon("pin")+
-    '</span>'+icon("right")+'</div><strong>'+esc(street(p))+'</strong><span>'+esc(place(p))+'</span><div class="cardBottom"><small>'+
+    '</span>'+icon("right")+'</div><strong>'+esc(street(p))+'</strong><span>'+esc(loc)+'</span>'+
+    (p.owner?'<span class="propOwner">'+esc(p.owner)+'</span>':"")+
+    '<div class="cardBottom"><small>'+
     esc([p.parcel_id,lotLabel(p)].filter(Boolean).join(" · ")||"No parcel ID")+'</small><b>'+plural(p.document_count,"file")+'</b></div></a>';
 }
 

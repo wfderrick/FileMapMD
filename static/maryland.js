@@ -104,6 +104,9 @@ async function refreshCounty(current,params) {
   clearTimeout(countyTimer);
   $("#clear").hidden=!$("#search").value;
   $("kbd").hidden=!$("#clear").hidden;
+  $("#results").classList.add("isLoading");
+  $("#results").setAttribute("aria-busy","true");
+  if(!$("#results").childElementCount) $("#results").innerHTML='<div class="loadingState" role="status"><span class="spinner" aria-hidden="true"></span>Loading county directory…</div>';
   if(/^(?:05[- ]?)?\d{2}[- ]?\d{6}$/.test(params.get("q")||"")){
     params.set("account",params.get("q"));
     params.delete("q");
@@ -135,4 +138,10 @@ async function refreshCounty(current,params) {
     $("#pager").innerHTML=data.total<=data.limit?"":`<button class="secondary" data-page="-1" ${page===1?"disabled":""}>${icon("left")}Previous</button>
       <button class="secondary" data-page="1" ${start+data.limit>=data.total?"disabled":""}>Next${icon("right")}</button>`;
   }catch(err){if(current===requestId)renderError(err);}
+  finally {
+    if(current===requestId){
+      $("#results").classList.remove("isLoading");
+      $("#results").removeAttribute("aria-busy");
+    }
+  }
 }

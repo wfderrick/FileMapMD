@@ -7,7 +7,8 @@
 .savedManage {font-size:12.5px;margin-left:auto}
 
 .wfGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;padding:20px 0 36px}
-.wfCard {padding:20px 22px;display:flex;flex-direction:column;gap:12px}
+.wfCard {padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.wfEmpty {padding:16px 0 8px}
 .wfWide {grid-column:1 / -1}
 .wfHead {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .wfHead h2 {font-size:18px;letter-spacing:-.02em}

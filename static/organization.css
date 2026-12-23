@@ -19,15 +19,16 @@
 .reviewFile>div {min-width:0}
 .batchList {list-style:none;margin:0;padding:0;max-height:40vh;overflow:auto;overflow-wrap:anywhere}
 .batchList li {padding:10px 0;border-bottom:1px solid var(--rule)}
-.propertyHub {padding:20px 24px 16px}
-.propertyOverview {display:grid;grid-template-columns:1.5fr minmax(300px,1fr);gap:22px;margin:14px 0 22px;align-items:center}
+.propertyHub {padding:18px 22px 16px}
+.propertyOverview {display:grid;grid-template-columns:1.5fr minmax(280px,1fr);gap:20px;margin:12px 0 16px;align-items:start}
 .propertyOverview h2,.propertyOverview dd {overflow-wrap:anywhere}
 .propertyOverview dl {gap:10px 28px}
-#propertyStats {display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:17px 22px;background:#f3f8f6;border-radius:10px}
+#propertyStats {display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 18px;background:#f1f7f5;border:1px solid #d7e6e1;border-radius:12px}
 #propertyStats:empty {display:none}
 #propertyStats strong,.coverageRates strong,.coverageChecks strong {font-size:22px;color:var(--dark);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 #propertyStats small {margin:0}
 .propertyHub details {border-top:1px solid var(--rule);padding-top:13px;font-size:14px}
+.propertyHub details[open] summary {margin-bottom:8px}
 #historyBody p {margin:12px 0;color:var(--quiet)}
 .timeline {padding:0;margin:0;list-style:none}
 .timeline li {display:grid;grid-template-columns:175px 1fr auto;gap:14px;align-items:center;border-top:1px solid var(--rule);padding:12px 0}

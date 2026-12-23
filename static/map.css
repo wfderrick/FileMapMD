@@ -1,8 +1,8 @@
 .hero[hidden] + #drawingTabs + #propertyTabs {margin-top:14px;margin-bottom:14px}
-.mapShell {display:flex;flex-direction:column;gap:10px;padding:16px 0}
+.mapShell {display:flex;flex-direction:column;gap:12px;padding:14px 0 18px}
 .mapToolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .mapSearchWrap {position:relative;flex:1;min-width:260px}
-.mapSearch {height:44px;display:flex;align-items:center;gap:10px;background:white;border:1px solid var(--line);border-radius:10px;padding:0 14px;color:#4f726b;box-shadow:0 1px 2px #14394d06}
+.mapSearch {height:46px;display:flex;align-items:center;gap:10px;background:white;border:1px solid var(--line);border-radius:11px;padding:0 14px;color:#4f726b;box-shadow:0 1px 2px #14394d06}
 .mapSearch:focus-within {border-color:#479e85;box-shadow:0 0 0 3px #08785f1c}
 .mapSearch input {width:100%;border:none;outline:none;background:none;font-size:14.5px;color:var(--ink)}
 .mapSearchDrop {position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:20;background:white;border:1px solid var(--line);border-radius:11px;box-shadow:0 10px 26px #102a301f;max-height:320px;overflow:auto;padding:6px}
@@ -29,15 +29,15 @@
 .mapPrefetchStatus progress {width:100%;accent-color:var(--green);height:8px;margin-top:6px}
 .mapCacheActions {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;flex-wrap:wrap}
 .mapLegend {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mapLegendItem {display:inline-flex;align-items:center;gap:7px;background:white;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:550;color:var(--text)}
+.mapLegendItem {display:inline-flex;align-items:center;gap:7px;background:white;border:1px solid var(--line);border-radius:999px;padding:6px 11px;font-size:12.5px;font-weight:600;color:var(--text)}
 .mapLegendItem b {font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}
 .mapLegendItem:hover {border-color:#9fc9bc;background:#f4fbf8}
 .mapLegendItem[aria-pressed="true"] {border-color:var(--dark);background:#e6f4ee;color:var(--ink)}
 .mapLegendItem[aria-pressed="true"] b {color:var(--dark)}
 .mapTotal {margin-left:auto;font-size:12.5px;color:var(--quiet);font-variant-numeric:tabular-nums}
 
-.mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:14px;align-items:stretch;height:clamp(460px,calc(100vh - 230px),840px);min-height:0}
-.mapStage {position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#eef4f4;height:100%;min-height:0;box-shadow:0 2px 6px #14394d08}
+.mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:stretch;height:clamp(480px,calc(100vh - 210px),880px);min-height:0}
+.mapStage {position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#e8efee;height:100%;min-height:0;box-shadow:var(--shadow,0 2px 6px #14394d08)}
 .mapCanvas {width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .mapCanvas.grabbing {cursor:grabbing}
 .mapTip {position:absolute;pointer-events:none;background:rgba(22,47,49,.95);color:white;border-radius:9px;padding:8px 11px;max-width:240px;box-shadow:0 6px 18px #102a3030;z-index:5}
@@ -79,9 +79,10 @@
 .mapZoomControls button {width:36px;height:36px;border-radius:0}
 .mapZoomControls button+button {border-top:1px solid var(--rule)}
 
-.mapInspector {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 6px #14394d06;overflow:auto;height:100%;min-height:0}
-.mapInspectorEmpty {padding:40px 26px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
-.mapInspectorEmpty p {color:var(--quiet);font-size:14px;line-height:1.5}
+.mapInspector {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow,0 2px 6px #14394d06);overflow:auto;height:100%;min-height:0}
+.mapInspectorEmpty {padding:36px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
+.mapInspectorEmpty h3 {font-size:18px;letter-spacing:-.02em}
+.mapInspectorEmpty p {color:var(--quiet);font-size:14px;line-height:1.55;max-width:32ch}
 .mapTipText {background:#f2f8f6;padding:10px 12px;border-radius:9px;font-size:12.5px!important}
 .mapInspectorInner {padding:18px 20px 22px;display:flex;flex-direction:column;gap:14px}
 .mapInspectorTop {display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -140,11 +141,20 @@
 .mapNeighborFilters {display:flex;gap:14px;font-size:12.5px;color:var(--text)}
 .mapNeighborFilters label {display:flex;align-items:center;gap:5px;cursor:pointer}
 .mapNeighborFilters input {accent-color:var(--green)}
-.mapLoading {padding:48px;text-align:center;color:var(--quiet)}
+.mapLoading {padding:56px 24px;text-align:center;color:var(--quiet);display:flex;flex-direction:column;align-items:center;gap:12px}
 
 @media(max-width:1020px) {
   .mapWorkspace {grid-template-columns:1fr;height:auto;min-height:0}
-  .mapStage {height:460px;min-height:460px}
-  .mapInspector {height:auto;max-height:none}
+  .mapStage {height:min(62vh,520px);min-height:380px}
+  .mapInspector {height:max-content;max-height:none;min-height:220px;scroll-margin-top:120px}
   .mapTotal {margin-left:0;width:100%}
+  .mapLayers {flex-wrap:wrap;max-width:calc(100% - 28px)}
+}
+@media(max-width:640px) {
+  .mapToolbar {gap:8px}
+  .mapSearchWrap {min-width:100%}
+  .mapLegendItem span {max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mapStage {height:min(58vh,460px);min-height:320px}
+  .mapInspectorEmpty {padding:24px 16px}
+  .mapInspector {scroll-margin-top:140px}
 }

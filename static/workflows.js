@@ -143,6 +143,7 @@ async function workflowsPage(page) {
       request("sources"),
     ]);
     if (key !== sourceRequest || !body.isConnected) return;
+    const savedItems = Array.isArray(saved) ? saved : (saved.items || []);
     const totals = watches.total_alerts + " unread · " + watches.total_unresolved + " open issues";
     $("#backend").textContent = totals;
     body.innerHTML = `<div class="wfGrid">
@@ -183,9 +184,9 @@ async function workflowsPage(page) {
       </section>
 
       <section class="sourceCard wfCard">
-        <div class="wfHead"><h2>Saved searches</h2><span>${saved.items.length}</span></div>
+        <div class="wfHead"><h2>Saved searches</h2><span>${savedItems.length}</span></div>
         <p class="wfSub">Pin common queries to the top bar of Documents and Properties.</p>
-        <div class="wfList">${saved.items.length ? saved.items.map(s => `
+        <div class="wfList">${savedItems.length ? savedItems.map(s => `
           <div class="wfRow">
             <div>
               <button type="button" class="text" data-wf-run="${s.id}"><strong>${esc(s.name)}</strong></button>
@@ -273,7 +274,7 @@ async function workflowsPage(page) {
       const btn = e.target.closest("button");
       if (!btn) return;
       try {
-        if (btn.dataset.wfRun) return applySavedSearch(saved.items.find(s => s.id === Number(btn.dataset.wfRun)));
+        if (btn.dataset.wfRun) return applySavedSearch(savedItems.find(s => s.id === Number(btn.dataset.wfRun)));
         if (btn.dataset.watchDetails) return showWatchFiles(btn.dataset.watchDetails);
         if (btn.dataset.watchAck) { await request(`watchlists/${btn.dataset.watchAck}/ack`, {}); return workflowsPage(page); }
         if (btn.dataset.watchDel) { await request(`watchlists/${btn.dataset.watchDel}/delete`, {}); return workflowsPage(page); }

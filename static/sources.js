@@ -75,7 +75,7 @@ function sourceCard(s) {
   return '<article class="sourceCard" data-id="'+s.id+'"><div class="sourceTitle"><span class="tile">'+icon("server")+'</span>'+
     '<div class="sourceInfo"><h3>'+esc(s.name)+'</h3><p>'+esc(path)+'</p></div>'+
     '<span class="state '+esc(s.state)+'">'+esc(statusText[s.state]||s.state)+'</span></div>'+
-    '<dl>'+statistics.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value.toLocaleString()+'</dd></div>').join("")+'</dl>'+
+    '<dl>'+statistics.map(([label,value])=>'<div class="'+(value?"":"zero")+(label==="Errors"&&value?" alert":"")+(label==="Missing"&&value?" warn":"")+'"><dt>'+label+'</dt><dd>'+value.toLocaleString()+'</dd></div>').join("")+'</dl>'+
     '<div class="scanInfo">'+(s.state==="running"?'<progress aria-label="Scanning"></progress><p>'+esc(s.current_path||"Reading folders…")+'</p>':
       '<p>'+(s.finished_at?"Last run "+scanDate(s.finished_at):"No completed scans")+(next?" · "+next:"")+'</p>')+
     scanPerformance(s)+'<small>'+esc(s.extensions.length?s.extensions.map(x=>x.toUpperCase()).join(", "):"All supported types")+
@@ -183,6 +183,18 @@ function openGroupAssignDialog(mode, groupKey, count) {
   inputEl.focus();
 }
 
+async function refreshSourceBadges() {
+  try {
+    const [status, queue, countyQueue] = await Promise.all([
+      fetchSourcesCached(),
+      request("matches?limit=1"),
+      request("matches/county?limit=1").catch(()=>({total:0}))
+    ]);
+    if($("#sourceCount")) $("#sourceCount").textContent=status.items.length.toLocaleString();
+    if($("#matchCount")) $("#matchCount").textContent=(queue.total+(countyQueue.total||0)).toLocaleString();
+  } catch { /* Tab badges are optional status, not a blocking error. */ }
+}
+
 async function fetchSourcesCached(force=false) {
   const now=Date.now();
   if(!force && sourcesFetchedAt && now-sourcesFetchedAt<5000) {
@@ -263,6 +275,7 @@ async function sourcesPage() {
     '<a href="#pilot" '+(pilot?'aria-current="page"':'')+'>Pilot</a>'+
     '<a href="#server" '+(server?'aria-current="page"':'')+'>Server</a></div>'+
     '<div id="sourceBody" aria-label="Indexing activity"><p class="scanCaption">Loading…</p></div>';
+  refreshSourceBadges();
   if(wf)return workflowsPage(page);
   if(pdf)return pdfPage(page);
   if(pilot)return pilotPage(page);

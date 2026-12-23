@@ -1,6 +1,6 @@
 /* Operator console */
 .sourceHead,.sourceHead>div,.sourceTitle,.sourceTools,.sourceTabs,.sourceTabs a,.reviewTools {display:flex;align-items:center;gap:12px}
-.sourceHead {margin:36px 0 20px;justify-content:space-between}
+.sourceHead {margin:26px 0 16px;justify-content:space-between}
 .sourceHead h1 {margin:0}
 .sourceHead>div {font-size:14px;color:var(--quiet)}
 .sourceHead button {background:white;border:1px solid var(--line)}
@@ -23,8 +23,11 @@
 .state.idle {background:#e4f6ee;color:#13765c}
 .state.offline,.state.error {background:#fff1db;color:#995618}
 .state.running,.state.queued {background:#e7f1fc;color:#285e9c}
-.sourceCard dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 12px;padding:20px 0;margin:20px 22px 0;border-block:1px solid var(--rule)}
-.sourceCard dd {font-size:20px;font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:-.025em}
+.sourceCard dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 12px;padding:16px 0;margin:16px 22px 0;border-block:1px solid var(--rule)}
+.sourceCard dd {font-size:20px;font-variant-numeric:tabular-nums;font-weight:650;letter-spacing:-.025em}
+.sourceCard dl .zero dd {color:#8aa0a3;font-weight:550}
+.sourceCard dl .warn dd {color:#995618}
+.sourceCard dl .alert dd {color:#9d3630}
 .sourceTools {border-top:1px solid var(--rule);padding:16px 22px;gap:10px;flex-wrap:wrap}
 .sourceTools .text:last-child {margin-left:auto}
 .sourceTools .secondary {min-height:36px;font-size:13px;padding:0 11px;gap:5px}
@@ -34,7 +37,8 @@
 .scanInfo p.error {margin-top:9px}
 .scanInfo progress {width:100%;accent-color:var(--green);height:8px}
 .sourceRoot {display:flex;align-items:flex-start;gap:9px}
-.reviewRow {display:grid;grid-template-columns:1fr 1fr 86px auto;padding:20px 22px;gap:20px;align-items:center;overflow-wrap:anywhere}
+.reviewRow {display:grid;grid-template-columns:1fr 1fr 86px auto;padding:16px 20px;gap:16px;align-items:center;overflow-wrap:anywhere}
+.reviewRow:hover {background:#f6fbf8}
 .reviewRow button.text {text-align:left}
 .reviewRow+.reviewRow {border-top:1px solid var(--rule)}
 .reviewRow .tag {justify-self:start}

@@ -27,6 +27,7 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header>
     <div class="wrap topbar">
       <a class="brand" href="#map"><img src="/logo.svg" width="35" height="35" alt="">Sitefile</a>
@@ -43,7 +44,7 @@
       </div>
     </div>
   </header>
-  <main class="wrap">
+  <main class="wrap" id="main">
     <section id="sourcesPage" hidden></section>
     <div id="libraryPage">
     <section class="hero" hidden>
@@ -93,10 +94,10 @@
         </div>
       </div>
       <div class="extra" id="extra" hidden>
-        <label>Source<select id="source_id"><option value="">All sources</option></select></label>
-        <label>Storage<select id="storage"><option value="">All files</option><option value="copy">Stored copies</option><option value="link">Linked files</option></select></label>
-        <label>Catalog health<select id="coverage"><option value="">All records</option><option value="unassigned">Active unassigned</option><option value="unclassified">Active unclassified</option><option value="missing">Missing files</option></select></label>
-        <label>PDF text<select id="pdf_state">
+        <label>Source<select id="source_id" aria-label="Source"><option value="">All sources</option></select></label>
+        <label>Storage<select id="storage" aria-label="Storage"><option value="">All files</option><option value="copy">Stored copies</option><option value="link">Linked files</option></select></label>
+        <label>Catalog health<select id="coverage" aria-label="Catalog health"><option value="">All records</option><option value="unassigned">Active unassigned</option><option value="unclassified">Active unclassified</option><option value="missing">Missing files</option></select></label>
+        <label>PDF text<select id="pdf_state" aria-label="PDF text">
           <option value="">Any status</option><option value="unprocessed">Unprocessed</option>
           <option value="queued">Queued</option><option value="running">Processing</option>
           <option value="ready">Searchable</option><option value="partial">Partial</option>
