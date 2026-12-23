@@ -3,21 +3,21 @@
 #countyStatus {margin:18px 0 20px;color:var(--ink)}
 #countyStatus p {font-size:14px;color:var(--quiet);margin-top:4px}
 #countyStatus [role=alert] {color:#954118}
-.countyTable {overflow:hidden;border:1px solid var(--line);background:white;border-radius:14px;box-shadow:0 2px 4px #14394d05}
+.countyTable {overflow:hidden;border:1px solid var(--line);background:white;border-radius:8px;box-shadow:none}
 .countyHead,.countyRow {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(106px,.65fr) minmax(0,1.6fr) minmax(87px,.56fr) minmax(130px,.86fr) 17px;gap:14px;align-items:center;padding:15px 20px;text-align:left;width:100%}
-.countyHead {font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#516a6c;background:#f3f7f7;font-weight:600}
+.countyHead {font-size:11px;text-transform:uppercase;letter-spacing:.02em;color:var(--quiet);background:var(--page);font-weight:510}
 .countyRow {border-top:1px solid var(--rule);font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
-.countyRow:hover,.countyRow:focus-visible,.countyCompany:hover {background:#f1faf6}
-.countyTable {box-shadow:var(--shadow,0 2px 4px #14394d05)}
+.countyRow:hover,.countyRow:focus-visible,.countyCompany:hover {background:var(--page)}
+.countyTable {box-shadow:none}
 .countyRow:focus-visible {outline-offset:-3px}
 .countyRow>span {min-width:0}
 .countyRow strong {font-size:15px}
 .countyRow small {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .countyWork {color:var(--quiet);font-size:13px}
-.countyWork b,.countyRow:hover strong,.countyPan {color:var(--green)}
+.countyWork b,.countyRow:hover strong,.countyPan {color:var(--ink)}
 .countyPan {font-weight:600}
 .countyRow svg,.countyCompany svg {width:16px;color:var(--quiet)}
-.countyDescription {overflow-wrap:anywhere;color:var(--text);background:#f4f8f7;padding:14px;border-radius:9px;margin-bottom:12px}
+.countyDescription {overflow-wrap:anywhere;color:var(--text);background:var(--page);padding:12px;border-radius:6px;margin-bottom:12px}
 .countyCompany {border:1px solid var(--line);border-radius:9px;padding:14px;margin-bottom:8px}
 [data-county-add] {margin-top:16px}
 .countyLink {align-self:flex-start}

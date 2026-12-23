@@ -238,23 +238,20 @@ async function loadSources(force=false) {
 }
 function renderReview(queue, countyQueue={total:0,items:[]}, matchSettings={}, groups={total:0,items:[]}) {
   const gTotal=groups.total||0;
-  const groupsBlock=`<div class="countyReviewBlock"><div class="groupHead"><h3>Assign unmatched by ${groupMode==="project"?"project":"folder"} (${gTotal.toLocaleString()})</h3><div class="groupSwitch"><button type="button" data-group-mode="folder" aria-pressed="${groupMode==="folder"}">Folders</button><button type="button" data-group-mode="project" aria-pressed="${groupMode==="project"}">Projects</button></div></div>${gTotal?`<div class="reviewRows">${groups.items.map(g=>`<article class="reviewRow" data-group-key="${esc(g.group_key)}" data-group-count="${g.count}"><div class="reviewFile"><div><strong>${esc(g.label)}</strong><small>${esc(g.sample_files.join(" · "))}</small></div></div><div><small>${plural(g.count,"unassigned file")}</small></div><span></span><div class="reviewTools"><button type="button" class="primary" data-group-assign>${icon("plus")}Assign all…</button></div></article>`).join("")}</div>`:`<p class="scanCaption">No unassigned ${groupMode==="project"?"projects":"folders"} found.</p>`}</div>`;
+  const groupsBlock=`<div class="countyReviewBlock"><div class="groupHead"><h3>Assign unmatched by ${groupMode==="project"?"project":"folder"} (${gTotal.toLocaleString()})</h3><div class="groupSwitch"><button type="button" data-group-mode="folder" aria-pressed="${groupMode==="folder"}">Folders</button><button type="button" data-group-mode="project" aria-pressed="${groupMode==="project"}">Projects</button></div></div>${gTotal?`<div class="reviewRows">${groups.items.map(g=>{const label=demo?String(g.label).split(/[\\/]/).slice(-3).join(" / "):g.label;return `<article class="reviewRow" data-group-key="${esc(g.group_key)}" data-group-count="${g.count}"><div class="reviewFile"><div><strong>${esc(label)}</strong><small>${esc(g.sample_files.join(" · "))}</small></div></div><div><small>${plural(g.count,"unassigned file")}</small></div><span></span><div class="reviewTools"><button type="button" class="secondary" data-group-assign>Assign all…</button></div></article>`;}).join("")}</div>`:`<p class="scanCaption">No unassigned ${groupMode==="project"?"projects":"folders"} found.</p>`}</div>`;
   const cTotal=countyQueue.total||0;
-  if (!queue.total && !cTotal && !gTotal) return reviewFilterBar()+autoAssignPanel(matchSettings)+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2><p>Scan your sources or click <b>Scan county records</b> to match unassigned files directly against downloaded Maryland counties — assigning automatically creates the property.</p><a class="secondary" href="#map">Open map</a></div>';
+  if (!queue.total && !cTotal && !gTotal) return reviewFilterBar()+autoAssignPanel(matchSettings)+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2><p>Scan sources or county records to suggest property matches.</p><a class="secondary" href="#map">Open map</a></div>';
 
 
-  return '<p class="scanCaption">Review the evidence before assigning a file. Dismissing a suggestion keeps the document unassigned.</p>'+
-    reviewFilterBar()+autoAssignPanel(matchSettings)+(queue.total?bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>':"")+
+  return reviewFilterBar()+autoAssignPanel(matchSettings)+(queue.total?bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>':"")+
 
-    (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+'<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"")+(cTotal?`<div class="countyReviewBlock"><h3>County parcel suggestions (${cTotal.toLocaleString()})</h3><p class="scanCaption">Assigning creates the property record automatically if it isn’t already in Properties.</p>${countyBulkControls(cTotal)}<div class="reviewRows">${countyQueue.items.map(countyReviewRow).join("")}</div></div>`:"")+groupsBlock;
+    (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+'<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"")+(cTotal?`<div class="countyReviewBlock"><h3>County parcel suggestions (${cTotal.toLocaleString()})</h3>${countyBulkControls(cTotal)}<div class="reviewRows">${countyQueue.items.map(countyReviewRow).join("")}</div></div>`:"")+groupsBlock;
 }
 function renderSources(items) {
-  if(!items.length)return '<div class="empty"><span class="tile">'+icon("server")+'</span><h2>Connect your first project folder</h2>'+
-    '<p>Choose a local or network folder and set its file types, exclusions, and schedule. <a class="text" href="#pilot">Run a pilot first</a></p>'+
+  if(!items.length)return '<div class="empty"><span class="tile">'+icon("server")+'</span><h2>Connect a project folder</h2>'+
+    '<p>Index a local or network folder. Originals stay in place.</p>'+
     '<button class="primary" data-choose>'+icon("plus")+'Add source</button></div>';
-  return '<p class="scanCaption">'+(demo?"These two sample folders are temporary. Try scanning them or reviewing the suggested matches.":
-    "Scans read file metadata and leave originals in place. Each source has its own schedule and rules.")+'</p>'+
-    '<div class="sourceGrid">'+items.map(sourceCard).join("")+'</div>';
+  return '<div class="sourceGrid">'+items.map(sourceCard).join("")+'</div>';
 }
 
 async function sourcesPage() {
@@ -265,15 +262,18 @@ async function sourcesPage() {
   document.title=(wf?"Workflows":server?"Server deployment":pdf?"PDF text":health?"Catalog health":pilot?"Pilot":review?"Match review":"Sources")+" · Sitefile";
   const page=$("#sourcesPage");
   page.onchange=null;
-  page.innerHTML='<div class="sourceHead"><h1>Indexing</h1><div><span id="backend"></span>'+
+  const more=pilot||health||pdf||server||wf;
+  page.innerHTML='<div class="sourceHead"><div><span id="backend" hidden></span>'+
     '<button class="icon" aria-label="Refresh status" title="Refresh status" data-refresh>'+icon("refresh")+'</button></div></div>'+
-    '<div class="sourceTabs"><a href="#sources" '+(!review&&!pilot&&!health&&!pdf&&!server&&!wf?'aria-current="page"':'')+'>Sources <span id="sourceCount"></span></a>'+
+    '<div class="sourceTabs"><a href="#sources" '+(!review&&!more?'aria-current="page"':'')+'>Sources <span id="sourceCount"></span></a>'+
     '<a href="#review" '+(review?'aria-current="page"':'')+'>Match review <span id="matchCount"></span></a>'+
+    '<details class="manageMore"><summary'+(more?' aria-current="page"':'')+'>'+(pdf?"PDF text":health?"Health":wf?"Workflows":pilot?"Pilot":server?"Server":"More")+' '+icon("down")+'</summary>'+
+    '<div class="manageMenu">'+
     '<a href="#pdf" '+(pdf?'aria-current="page"':'')+'>PDF text</a>'+
     '<a href="#health" '+(health?'aria-current="page"':'')+'>Health</a>'+
     '<a href="#workflows" '+(wf?'aria-current="page"':'')+'>Workflows</a>'+
     '<a href="#pilot" '+(pilot?'aria-current="page"':'')+'>Pilot</a>'+
-    '<a href="#server" '+(server?'aria-current="page"':'')+'>Server</a></div>'+
+    '<a href="#server" '+(server?'aria-current="page"':'')+'>Server</a></div></details></div>'+
     '<div id="sourceBody" aria-label="Indexing activity"><p class="scanCaption">Loading…</p></div>';
   refreshSourceBadges();
   if(wf)return workflowsPage(page);

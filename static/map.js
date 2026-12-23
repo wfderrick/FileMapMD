@@ -1073,8 +1073,7 @@ function mapRenderInspector(st, data) {
     panel.innerHTML = `<div class="mapInspectorEmpty">
       <span class="tile">${icon("pin")}</span>
       <h3>Select a parcel</h3>
-      <p>Click any parcel on the map to inspect its county record, company documents, pending matches, and neighboring properties.</p>
-      <p class="mapTipText">Tip: Switch between <b>Plain</b>, <b>Road</b>, and <b>Satellite</b> views at the top-left of the map. Imagery caches locally once viewed.</p>
+      <p>Click a parcel to inspect the county record, files, and nearby work.</p>
     </div>`;
     return;
   }
@@ -1227,6 +1226,7 @@ function mapRenderInspector(st, data) {
     </div>
   </div>`;
   if (window.innerWidth <= 1020) panel.scrollIntoView({behavior: "smooth", block: "start"});
+  if (st.onResize) requestAnimationFrame(st.onResize);
 
   $("[data-map-close]", panel).onclick = () => {
     ++st.selectionRequest;
@@ -1559,8 +1559,8 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
   if (current !== requestId || !container.isConnected) return;
   if (!summary.available) {
     container.innerHTML = `<div class="empty"><span class="tile">${icon("map")}</span>
-      <h2>Download the Calvert County directory first</h2>
-      <p>The interactive map plots local Maryland Open Data parcel coordinates alongside your company records. Use Plain to explore downloaded records offline. Online imagery uses external providers.</p>
+      <h2>Download a county directory first</h2>
+      <p>The map plots local parcel coordinates with company records.</p>
       <div class="buttons">
         ${summary.offline ? '<button type="button" id="emptyMapCache" class="primary">Offline &amp; cache</button>' : '<a class="primary" href="#calvert">Open Calvert directory</a>'}
         <a class="secondary" href="/demo/#map">Explore sample map ${icon("right")}</a>
@@ -1605,13 +1605,11 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
       <select id="mapCategory" aria-label="Filter parcels by document type">
         ${catOptions.map(([v, label]) => `<option value="${v}">${label}</option>`).join("")}
       </select>
-      ${demo ? "" : `<button type="button" class="secondary mapCacheBtn" data-map-cache>${icon("download")}Offline &amp; cache</button>`}
-      ${demo ? `<span class="mapDemoBadge">${icon("sample")}Fictional sample parcels</span>` :
-        `<a class="secondary mapDemoLink" href="/demo/#map">Try sample map</a>`}
+      ${demo ? "" : `<button type="button" class="secondary mapCacheBtn" data-map-cache>Offline</button>`}
     </div>
     <div class="mapLegend" role="group" aria-label="Filter parcels by status">
       ${legendButtons}
-      <span class="mapTotal">${summary.total.toLocaleString()} parcels · Recent = issue within ${summary.active_days} days</span>
+      <span class="mapTotal">${summary.total.toLocaleString()} parcels</span>
     </div>
     <div class="mapWorkspace">
       <div class="mapStage">
@@ -1718,6 +1716,8 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
     mapRequestDraw(st);
   };
   window.addEventListener("resize", st.onResize);
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(st.onResize);
+  else st.onResize();
 
   mapUpdateStatus(st);
   mapRenderInspector(st, null);

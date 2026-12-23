@@ -28,93 +28,91 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header>
-    <div class="wrap topbar">
-      <a class="brand" href="#map"><img src="/logo.svg" width="35" height="35" alt="">Sitefile</a>
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="#map"><img src="/logo.svg" width="22" height="22" alt="">Sitefile</a>
       <nav aria-label="Library">
         <a href="#map" data-icon="map">Map</a>
         <a href="#properties" data-icon="pin">Properties</a>
         <a href="#documents" data-icon="folder">Files</a>
-        <a href="#sources" data-icon="server">Sources</a>
+        <a href="#sources" data-icon="server">Manage</a>
       </nav>
-      <div class="actions">
-        <a class="mode" id="mode"></a>
-        <button class="icon help" title="Library help" aria-label="Library help" data-icon="help" id="help"></button>
-        <button class="primary" data-icon="plus" id="add">Add files</button>
-      </div>
-    </div>
-  </header>
-  <main class="wrap" id="main">
-    <section id="sourcesPage" hidden></section>
-    <div id="libraryPage">
-    <section class="hero" hidden>
-      <div class="map"></div>
-      <div class="intro">
-        <h1 id="heading">Files</h1>
-        <div class="search">
+      <a class="mode" id="mode"></a>
+    </aside>
+    <div class="stage">
+      <header class="topbar">
+        <h1 id="heading">Map</h1>
+        <div class="search" id="librarySearch">
           <span data-icon="search"></span>
           <input type="search" id="search" aria-label="Search library" maxlength="300" autocomplete="off"
               placeholder="Search by address, parcel ID, project number, or filename">
           <button class="icon" data-icon="x" id="clear" aria-label="Clear search" hidden></button>
           <kbd>/</kbd>
         </div>
-      </div>
-    </section>
-    <div id="drawingTabs" class="sourceTabs" hidden>
-      <a href="#documents">All files</a><a href="#cad">Civil 3D drawings</a><a href="#starred">Starred</a>
-    </div>
-    <div id="propertyTabs" class="sourceTabs" hidden>
-      <a href="#properties">Company properties</a>
-      <a href="#calvert">Missing coordinates / Calvert lookup</a>
-    </div>
-    <div id="countyStatus" hidden></div>
-    <div id="mapContainer"></div>
-    <div id="savedBar" class="savedBar" hidden></div>
-    <div id="property"></div>
-    <section id="controls" aria-label="Filters" hidden>
-      <div class="toolbar">
-        <div class="tools">
-          <label class="select"><span data-icon="type"></span><select id="category" aria-label="Document type"></select><span data-icon="down"></span></label>
-          <label class="select"><span data-icon="file"></span><select id="format" aria-label="File format"></select><span data-icon="down"></span></label>
-          <button id="more" class="secondary" data-icon="filter" aria-expanded="false" aria-controls="extra">Filters</button>
-          <button id="saveSearch" class="secondary" type="button" data-icon="star" title="Save this search">Save search</button>
-          <button id="exportCsv" class="secondary" type="button" data-icon="download" title="Export matching rows to CSV">Export CSV</button>
-          <button id="reset" class="text" hidden>Clear filters</button>
+        <div class="actions">
+          <button class="primary" data-icon="plus" id="add">Add files</button>
         </div>
-        <div class="views">
-          <label class="select plain"><span data-icon="sort"></span><select id="sort" aria-label="Sort documents">
-            <option value="">Recently updated</option><option value="name">Document name</option>
-            <option value="property">Property</option><option value="date">Document date</option>
-            <option value="oldest">Oldest first</option>
-          </select><span data-icon="down"></span></label>
-          <div class="toggle" role="group" aria-label="View">
-            <button data-view="list" data-icon="list" class="icon" title="List view" aria-label="List view"></button>
-            <button data-view="grid" data-icon="grid" class="icon" title="Grid view" aria-label="Grid view"></button>
+      </header>
+      <main id="main">
+        <section id="sourcesPage" hidden></section>
+        <div id="libraryPage">
+          <div id="drawingTabs" class="sourceTabs" hidden>
+            <a href="#documents">All files</a><a href="#cad">Drawings</a><a href="#starred">Starred</a>
           </div>
+          <div id="propertyTabs" class="sourceTabs" hidden>
+            <a href="#properties">Properties</a>
+            <a href="#calvert">County directory</a>
+          </div>
+          <div id="countyStatus" hidden></div>
+          <div id="mapContainer"></div>
+          <div id="savedBar" class="savedBar" hidden></div>
+          <div id="property"></div>
+          <section id="controls" aria-label="Filters" hidden>
+            <div class="toolbar">
+              <div class="tools">
+                <label class="select"><span data-icon="type"></span><select id="category" aria-label="Document type"></select><span data-icon="down"></span></label>
+                <label class="select"><span data-icon="file"></span><select id="format" aria-label="File format"></select><span data-icon="down"></span></label>
+                <button id="more" class="secondary" data-icon="filter" aria-expanded="false" aria-controls="extra">Filters</button>
+                <button id="saveSearch" class="secondary" type="button" title="Save this search">Save</button>
+                <button id="exportCsv" class="secondary" type="button" title="Export matching rows to CSV">Export CSV</button>
+                <button id="reset" class="text" hidden>Clear filters</button>
+              </div>
+              <div class="views">
+                <label class="select plain"><select id="sort" aria-label="Sort documents">
+                  <option value="">Recently updated</option><option value="name">Document name</option>
+                  <option value="property">Property</option><option value="date">Document date</option>
+                  <option value="oldest">Oldest first</option>
+                </select><span data-icon="down"></span></label>
+                <div class="toggle" role="group" aria-label="View" hidden>
+                  <button data-view="list" data-icon="list" class="icon" title="List view" aria-label="List view"></button>
+                  <button data-view="grid" data-icon="grid" class="icon" title="Grid view" aria-label="Grid view"></button>
+                </div>
+              </div>
+            </div>
+            <div class="extra" id="extra" hidden>
+              <label>Source<select id="source_id" aria-label="Source"><option value="">All sources</option></select></label>
+              <label>Storage<select id="storage" aria-label="Storage"><option value="">All files</option><option value="copy">Stored copies</option><option value="link">Linked files</option></select></label>
+              <label>Catalog health<select id="coverage" aria-label="Catalog health"><option value="">All records</option><option value="unassigned">Active unassigned</option><option value="unclassified">Active unclassified</option><option value="missing">Missing files</option></select></label>
+              <label>PDF text<select id="pdf_state" aria-label="PDF text">
+                <option value="">Any status</option><option value="unprocessed">Unprocessed</option>
+                <option value="queued">Queued</option><option value="running">Processing</option>
+                <option value="ready">Searchable</option><option value="partial">Partial</option>
+                <option value="empty">No text</option><option value="failed">Failed</option>
+              </select></label>
+              <label>Document date from<input type="date" id="from"></label>
+              <label>Through<input type="date" id="to"></label>
+              <label>Project number<input id="project_number" placeholder="Exact number" maxlength="120"></label>
+              <label class="check"><input id="unassigned" type="checkbox">Unassigned only</label>
+            </div>
+          </section>
+          <section id="results" aria-label="Library results" hidden></section>
+          <footer hidden>
+            <span id="count" role="status"></span><div class="pager" id="pager"></div>
+          </footer>
         </div>
-      </div>
-      <div class="extra" id="extra" hidden>
-        <label>Source<select id="source_id" aria-label="Source"><option value="">All sources</option></select></label>
-        <label>Storage<select id="storage" aria-label="Storage"><option value="">All files</option><option value="copy">Stored copies</option><option value="link">Linked files</option></select></label>
-        <label>Catalog health<select id="coverage" aria-label="Catalog health"><option value="">All records</option><option value="unassigned">Active unassigned</option><option value="unclassified">Active unclassified</option><option value="missing">Missing files</option></select></label>
-        <label>PDF text<select id="pdf_state" aria-label="PDF text">
-          <option value="">Any status</option><option value="unprocessed">Unprocessed</option>
-          <option value="queued">Queued</option><option value="running">Processing</option>
-          <option value="ready">Searchable</option><option value="partial">Partial</option>
-          <option value="empty">No text</option><option value="failed">Failed</option>
-        </select></label>
-        <label>Document date from<input type="date" id="from"></label>
-        <label>Through<input type="date" id="to"></label>
-        <label>Project number<input id="project_number" placeholder="Exact number" maxlength="120"></label>
-        <label class="check"><input id="unassigned" type="checkbox">Unassigned only</label>
-      </div>
-    </section>
-    <section id="results" aria-label="Library results" hidden></section>
-    <footer hidden>
-      <span id="count" role="status"></span><div class="pager" id="pager"></div>
-    </footer>
+      </main>
     </div>
-  </main>
+  </div>
   <div class="toast" id="toast" role="status" hidden></div>
   <noscript>Enable JavaScript to use Sitefile.</noscript>
 </body>

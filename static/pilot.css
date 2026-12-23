@@ -1,7 +1,7 @@
 /* Read-only pilot in the indexing console */
 .sourceTabs span:empty {display:none}
 .pilotGrid {display:grid;grid-template-columns:minmax(320px, .83fr) minmax(0,1.45fr);align-items:start;gap:22px;padding:24px 0 45px}
-.pilotPanel {background:white;border:1px solid var(--line);box-shadow:0 2px 4px #14394d05;border-radius:14px;padding:clamp(18px,2.2vw,32px)}
+.pilotPanel {background:white;border:1px solid var(--line);box-shadow:none;border-radius:8px;padding:clamp(16px,2vw,24px)}
 .pilotPanel p {font-size:14px;color:#54696b;line-height:1.55}
 .pilotPanel h2+p {margin-top:6px}
 .pilotPanel h3 {font-size:16px;letter-spacing:-.012em;margin-bottom:4px}
@@ -15,10 +15,10 @@
 #pilotError {margin-top:12px}
 .pilotSwitch {display:flex;background:#f2f5f5;padding:4px;gap:3px;border-radius:10px;margin-bottom:15px}
 .pilotSwitch button {color:#52696c;font-size:14px;font-weight:600;flex:1;border-radius:7px;min-height:38px;gap:6px}
-.pilotSwitch button[aria-pressed=true] {background:white;color:var(--green);box-shadow:0 1px 4px #1f454922}
+.pilotSwitch button[aria-pressed=true] {background:white;color:var(--ink);box-shadow:none}
 #folderOptions .secondary {width:100%;margin-bottom:8px}
 #pilotPath {overflow-wrap:anywhere;font-size:13px}
-.pilotPanel summary {font-size:14px;color:var(--green);font-weight:600;cursor:pointer}
+.pilotPanel summary {font-size:13px;color:var(--ink);font-weight:510;cursor:pointer}
 #folderOptions details {margin-top:12px}
 #folderOptions label {margin:12px 0}
 .pilotIntro ol {list-style:none;display:grid;gap:24px;margin:25px 0;padding:0}
@@ -27,7 +27,7 @@
 .pilotIntro li:nth-child(2) .tile {background:#eef5fe;color:#2d6795}
 .pilotIntro li:nth-child(3) .tile {background:#f3eefb;color:#7650a6}
 .pilotRunning .state {width:fit-content;margin-bottom:20px}
-.pilotRunning progress,.pilotTypes progress {accent-color:var(--green);width:100%;height:12px}
+.pilotRunning progress,.pilotTypes progress {accent-color:var(--ink);width:100%;height:8px}
 .pilotRunning progress {margin:20px 0 5px}
 .pilotRunning button {margin-top:20px}
 .pilotHeading,.pilotFooter,.pilotFooter>div {display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}

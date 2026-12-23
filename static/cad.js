@@ -2,10 +2,9 @@
 
 async function cadHub(container) {
   container.innerHTML=`<section class="cadHub">
-    <div class="cadRow"><div><h3>DWG and DXF files</h3>
-      <p>Choose a drawing and select <b>Inspect drawing</b> to preview it and index its contents.</p></div>
-      ${demo?`<button class="primary" data-dwg>${icon("file")}Try sample DWG</button>`:
-        `<a class="secondary" href="/demo/#cad">Try sample DWG ${icon("right")}</a>`}</div>
+    <div class="cadRow"><div><h3>Drawings</h3>
+      <p>Open a drawing to inspect layers, text, and references.</p></div>
+      ${demo?`<button class="primary" data-dwg>Try sample DWG</button>`:""}</div>
     <details><summary>Workstation setup</summary><div class="cadSetup">Checking local tools…</div></details>
     </section>`;
   const root=$(".cadHub",container);

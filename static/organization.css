@@ -1,6 +1,6 @@
 /* Filing rules, review, and property history */
-.recognition,.detected {border:1px solid var(--line);border-radius:10px;padding:13px 15px;background:#f9fbfa}
-.recognition summary,.detected summary,.propertyHub summary {cursor:pointer;font-weight:600;color:var(--green)}
+.recognition,.detected {border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--page)}
+.recognition summary,.detected summary,.propertyHub summary {cursor:pointer;font-weight:510;color:var(--ink)}
 .recognition p,.recognition label,.recognition input {overflow-wrap:anywhere}
 .recognition p,.recognition label,.ruleCheck button {margin-top:12px}
 .recognition small {line-height:1.5;color:#546c70}
@@ -13,9 +13,9 @@
 .bulkTools label,.reviewFile {gap:9px}
 .bulkTools label {cursor:pointer;font-weight:550}
 .bulkTools span {margin-right:auto;color:var(--quiet)}
-.bulkTools input,.reviewFile input {flex:none;width:17px;height:17px;accent-color:var(--green);cursor:pointer;margin:0}
+.bulkTools input,.reviewFile input {flex:none;width:15px;height:15px;accent-color:var(--ink);cursor:pointer;margin:0}
 .bulkTools button:disabled {cursor:default}
-.reviewRow:has(input:checked) {background:#effaf5}
+.reviewRow:has(input:checked) {background:var(--page)}
 .reviewFile>div {min-width:0}
 .batchList {list-style:none;margin:0;padding:0;max-height:40vh;overflow:auto;overflow-wrap:anywhere}
 .batchList li {padding:10px 0;border-bottom:1px solid var(--rule)}
@@ -23,7 +23,7 @@
 .propertyOverview {display:grid;grid-template-columns:1.5fr minmax(280px,1fr);gap:20px;margin:12px 0 16px;align-items:start}
 .propertyOverview h2,.propertyOverview dd {overflow-wrap:anywhere}
 .propertyOverview dl {gap:10px 28px}
-#propertyStats {display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 18px;background:#f1f7f5;border:1px solid #d7e6e1;border-radius:12px}
+#propertyStats {display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;background:var(--page);border:1px solid var(--line);border-radius:8px}
 #propertyStats:empty {display:none}
 #propertyStats strong,.coverageRates strong,.coverageChecks strong {font-size:22px;color:var(--dark);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 #propertyStats small {margin:0}
@@ -37,24 +37,24 @@
 .timeline li>div,.groupFile>div,.groupHeader>div {min-width:0;overflow-wrap:anywhere}
 .groupPager {margin:16px 0;font-size:14px;color:var(--text)}
 /* Health */
-.healthNav {margin:22px 0 18px;gap:3px;background:#e8efed;border-radius:9px;padding:4px;width:fit-content}
-.healthNav a {padding:8px 16px;border-radius:7px;font-size:14px;color:#52696c;font-weight:600}
-.healthNav a[aria-current] {background:white;color:var(--green);box-shadow:0 1px 4px #1f454922}
-.healthNav a:hover {color:var(--dark);background:#f5faf8}
+.healthNav {margin:12px 0 14px;gap:3px;background:#ececef;border-radius:6px;padding:3px;width:fit-content}
+.healthNav a {padding:6px 12px;border-radius:5px;font-size:13px;color:var(--quiet);font-weight:510}
+.healthNav a[aria-current] {background:white;color:var(--ink);box-shadow:none}
+.healthNav a:hover {color:var(--ink);background:white}
 #healthResults {padding-bottom:22px}
-.coverageBox,.coverageTable,.fileGroup {background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 4px #14394d05}
+.coverageBox,.coverageTable,.fileGroup {background:white;border:1px solid var(--line);border-radius:8px;box-shadow:none}
 .coverageRates,.coverageChecks {display:grid;grid-template-columns:1fr 1fr}
 .coverageRates>div {min-width:0;padding:22px 26px}
 .coverageRates>div+div,.coverageChecks>a+a {border-left:1px solid var(--rule)}
-.coverageRates progress {display:block;width:100%;accent-color:var(--green);margin:13px 0 9px;height:13px;border:0;background:#e4eeeb;border-radius:10px;overflow:hidden}
-.coverageRates progress::-webkit-progress-bar {background:#e4eeeb}
-.coverageRates progress::-webkit-progress-value {background:#19997c}
+.coverageRates progress {display:block;width:100%;accent-color:var(--ink);margin:10px 0 8px;height:8px;border:0;background:#ececef;border-radius:8px;overflow:hidden}
+.coverageRates progress::-webkit-progress-bar {background:#ececef}
+.coverageRates progress::-webkit-progress-value {background:var(--ink)}
 .coverageRates>div+div progress::-webkit-progress-value {background:#4986ac}
 .coverageChecks {grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule)}
 .coverageChecks a {padding:18px 26px}
-.coverageChecks a:hover {background:#f4fbf8}
+.coverageChecks a:hover {background:var(--page)}
 .coverageChecks span {font-size:14px;justify-content:space-between;color:#496062;margin-bottom:5px;gap:5px}
-.coverageChecks svg {color:var(--green)}
+.coverageChecks svg {color:var(--quiet)}
 .healthCaption {margin:26px 0 16px}
 .healthCaption p {font-size:14px;color:#54696b;margin-top:5px}
 .coverageTable {overflow:auto}

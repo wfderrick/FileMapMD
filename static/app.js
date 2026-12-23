@@ -133,7 +133,8 @@ async function refresh() {
     if (!data.total) {
       $("#results").innerHTML=empty?welcome():location.hash==="#cad"&&!filtered?'<div class="empty"><h2>No DWG or DXF drawings yet</h2><p>Link a project folder or add a drawing to begin.</p><a class="secondary" href="#sources">View sources</a></div>':noResults(filtered);
     } else if(propMode()) {
-      $("#results").innerHTML='<div class="cards">'+data.items.map(propCard).join("")+'</div>';
+      $("#results").innerHTML='<div class="table properties"><table><thead><tr><th>Property</th><th>Parcel</th><th>Lot</th><th>Owner</th><th>Files</th></tr></thead><tbody>'+
+        data.items.map(propCard).join("")+"</tbody></table></div>";
     } else if(view==="grid") {
       $("#results").innerHTML='<div class="cards">'+data.items.map(docCard).join("")+'</div>';
     } else {
@@ -142,7 +143,7 @@ async function refresh() {
     }
     const start=(data.page-1)*data.limit;
     $("#count").textContent=data.total ? (data.total>data.limit?(start+1)+"–"+(start+data.items.length)+" of ":"")+plural(data.total,propMode()?"property":"document") : "";
-    if(section==="properties"&&!demo)$("#count").innerHTML+=(data.total?" · ":"")+'<a class="text" href="#calvert">Calvert lookup &amp; missing coordinates</a>';
+    if(section==="properties"&&!demo)$("#count").innerHTML+=(data.total?" · ":"")+'<a class="text" href="#calvert">County directory</a>';
     $("#pager").innerHTML=data.total<=data.limit?"":'<button class="secondary" data-page="-1" '+(page===1?"disabled":"")+'>'+icon("left")+'Previous</button><button class="secondary" data-page="1" '+(page*data.limit>=data.total?"disabled":"")+'>Next'+icon("right")+'</button>';
   } catch(e) {if(current===requestId) renderError(e);}
   finally {
@@ -161,9 +162,9 @@ function renderError(e) {
 }
 function welcome() {
   const choices=[
-    ["upload","Add files","Store copies of drawings, reports, and other project files.",'data-upload'],
-    ["link","Connect a source","Index project folders and schedule rescans. Originals stay in place.",'data-sources'],
-    ["sample","Explore sample library","Try two sample drives, eight properties, and the match review queue.",'href="/demo/"']
+    ["upload","Add files","Store copies of drawings and reports.",'data-upload'],
+    ["link","Connect a folder","Index a project folder. Originals stay in place.",'data-sources'],
+    ["sample","Sample library","Try the demo catalog.",'href="/demo/"']
   ];
   return '<div class="start"><h2>Get started</h2><div class="cards onboarding">'+choices.map(([ico,title,text,action])=>
     '<'+(ico==="sample"?"a":"button")+' class="card option" '+action+'><span class="tile">'+icon(ico)+'</span><strong>'+title+icon("right")+'</strong><span>'+text+'</span></'+(ico==="sample"?"a":"button")+'>').join("")+'</div></div>';
@@ -173,8 +174,8 @@ function noResults(filtered) {
   let text="Check the spelling or try fewer filters.";
   let button='<button class="secondary" data-clear>Clear search and filters</button>';
   if(!filtered) {
-    title=section==="starred"?"No starred documents":propMode()?"Add your first property":"No documents for this property";
-    text=section==="starred"?"Select the star on a document to find it here.":propMode()?"Start with an address, parcel ID, or subdivision and lot.":"Add files to keep drawings and reports together.";
+    title=section==="starred"?"No starred documents":propMode()?"No properties yet":"No documents for this property";
+    text=section==="starred"?"Star a document to find it here.":propMode()?"Add an address, parcel ID, or lot.":"Add files for this property.";
     button=section==="starred"?'<a class="secondary" href="#documents">Browse all files</a>':
       '<button class="secondary" '+(propMode()?"data-create":"data-upload")+'>'+icon("plus")+(propMode()?"Add property":"Add files")+'</button>';
   }
@@ -207,11 +208,9 @@ function docCard(d) {
 }
 function propCard(p) {
   const loc=[place(p),p.county].filter(Boolean).join(" · ");
-  return '<a class="card propCard" href="#property/'+p.id+'"><div class="cardTop"><span class="tile">'+icon("pin")+
-    '</span>'+icon("right")+'</div><strong>'+esc(street(p))+'</strong><span>'+esc(loc)+'</span>'+
-    (p.owner?'<span class="propOwner">'+esc(p.owner)+'</span>':"")+
-    '<div class="cardBottom"><small>'+
-    esc([p.parcel_id,lotLabel(p)].filter(Boolean).join(" · ")||"No parcel ID")+'</small><b>'+plural(p.document_count,"file")+'</b></div></a>';
+  return '<tr data-prop="'+p.id+'"><td><a class="address" href="#property/'+p.id+'"><span>'+esc(street(p))+'</span><small>'+esc(loc)+'</small></a></td>'+
+    '<td>'+esc(p.parcel_id||"—")+'</td><td>'+esc(lotLabel(p)||"—")+'</td><td>'+esc(p.owner||"—")+'</td>'+
+    '<td>'+plural(p.document_count,"file")+'</td></tr>';
 }
 
 function pairs(entries) {
@@ -231,12 +230,12 @@ async function route() {
   if(typeof mapDestroy==="function")mapDestroy();
   const directory=location.hash.match(/^#calvert(?:\/(\d{2}-\d{6}))?$/);
   const mapMatch=(location.hash===""||location.hash==="#")?["","",""]:location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-\d{4,18}))?$/);
-  $("#propertyTabs").hidden=!directory;
+  const showPropertyTabs=!!directory||location.hash==="#properties";
+  $("#propertyTabs").hidden=!showPropertyTabs;
   $("#countyStatus").hidden=!directory;
   $("#mapContainer").hidden=!mapMatch;
   $("#results").hidden=!!mapMatch;
   $("footer").hidden=!!mapMatch;
-  $(".hero").hidden=!!mapMatch;
   $$("#propertyTabs a").forEach(a=>a.hash===(directory?"#calvert":"#properties")?
     a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
   const onSources = ["#sources","#review","#pilot","#pdf","#server","#workflows",...healthRoutes].includes(location.hash);
@@ -245,6 +244,7 @@ async function route() {
   if (onSources) {
     section="sources"; property=null;
     $$("nav a").forEach(a=>a.hash==="#sources"?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
+    $("#heading").textContent="Manage";
     $("#add").hidden=demo||["#pilot","#pdf","#server","#workflows"].includes(location.hash)||healthRoutes.includes(location.hash);
     $("#add").innerHTML=icon("plus")+"Add source";
     window.scrollTo(0,0);
@@ -283,6 +283,7 @@ async function route() {
   $("#add").innerHTML=icon("plus")+(propMode()?"Add property":"Add files");
   if(mapMatch){
     document.title="Property map · Sitefile"+(demo?" sample":"");
+    $("#heading").textContent="Map";
     $("#add").hidden=true;
     $("#controls").hidden=true;
     window.scrollTo(0,0);
@@ -293,8 +294,8 @@ async function route() {
     return mapPage($("#mapContainer"),mapMatch[2]||"",mapMatch[1]||(mapMatch[2]?"calvert":""));
   }
   if(directory){
-    $("#heading").textContent="Calvert County directory";
-    document.title="Calvert County · Sitefile";
+    $("#heading").textContent="County directory";
+    document.title="County directory · Sitefile";
     $("#search").placeholder="Search address, tax account, lot, plat or legal description";
     $("#search").value=directory[1]||"";
     $("#add").hidden=true;
@@ -310,9 +311,9 @@ async function route() {
   }
   $("#search").placeholder=window.innerWidth<700?(propMode()?"Search properties":"Search files, PDF text, or parcels"):propMode()?"Search by address, subdivision, lot, parcel ID, or owner":match?"Search documents at this property":
     section==="starred"?"Search starred documents":"Search address, parcel ID, project number, filename, or PDF text";
-  $("#heading").textContent=propMode()?"Properties":section==="starred"?"Starred files":"Files";
+  $("#heading").textContent=propMode()?"Properties":section==="starred"?"Starred":"Files";
   if(cad){
-    $("#heading").textContent="Civil 3D drawings";
+    $("#heading").textContent="Drawings";
     $("#search").placeholder="Search drawings by project, address, layer or sheet";
     if(typeof cadHub==="function")cadHub($("#property"));
     else $("#property").textContent="Restart Sitefile to enable Civil 3D tools.";
@@ -596,7 +597,7 @@ function showDocument(d, hit) {
       d.format==="CAD"?'<p>Open the drawing in compatible CAD software. Keep its external references with it.</p>':"")+
     (d.format==="PDF"?'<section class="pdfDetail" aria-label="PDF text"><h3>PDF text</h3><p>Checking index…</p></section>':"")+
     '<h3>Property</h3><div class="cardProp">'+icon("pin")+propLink(d)+'</div>'+
-    (d.property_id?'<button class="text" data-prior-property="'+d.property_id+'">'+icon("folder")+'Prior work near this lot</button>':"")+
+    (d.property_id?'<button class="text" data-prior-property="'+d.property_id+'">Prior work</button>':"")+
     pairs([["Parcel ID",d.parcel_id],["Owner / client",d.owner],["Subdivision & lot",lotLabel(d)]])+
     (d.detected?.category?'<details class="detected"><summary>Detected from name and path</summary>'+
       pairs([["Subdivision",d.detected.subdivision],["Lot",d.detected.lot],["Block",d.detected.block],
@@ -633,13 +634,14 @@ function help() {
 }
 async function action(e) {
   const button=e.target.closest("button,a");
-  const el=button||e.target.closest("[data-row]");
+  const el=button||e.target.closest("[data-row],[data-prop]");
   if(!el||el.disabled) return;
   const a=el.dataset;
   try {
-    if(a.page) {page+=+a.page;await refresh();$(section==="calvert"?"#propertyTabs":"#controls").scrollIntoView({block:"start"});}
+    if(a.page) {page+=+a.page;await refresh();$(section==="calvert"?"#propertyTabs":"#controls")?.scrollIntoView({block:"start"});}
     else if(a.view) {view=a.view;await refresh();}
     else if(a.priorProperty) openPriorWork({property_id:a.priorProperty});
+    else if(a.prop) location.hash="#property/"+a.prop;
     else if(a.doc||a.row) showDocument(await request("documents/"+(a.doc||a.row)),a.hit||$("[data-hit]",el)?.dataset.hit);
     else if(a.star) {
       const starred=el.getAttribute("aria-pressed")!=="true";
@@ -663,10 +665,9 @@ async function action(e) {
 function bind() {
   $$("[data-icon]").forEach(el=>el.insertAdjacentHTML("afterbegin",icon(el.dataset.icon)));
   $("#mode").href=demo?"/":"/demo/";
-  $("#mode").innerHTML=demo?icon("sample")+'Sample library <span>Exit</span>':'<i></i>Local library';
+  $("#mode").innerHTML=demo?icon("sample")+'Sample <span>Exit</span>':'<i></i>Local library';
   $("#mode").title=demo?"Return to local library":"Explore sample library";
   $("#mode").classList.toggle("sample",demo);
-  $("#help").onclick=()=>help();
   $("#add").onclick=()=>section==="sources"?chooseSource():propMode()?propertyForm():upload();
   $("#search").oninput=()=>{
     clearTimeout(timer);

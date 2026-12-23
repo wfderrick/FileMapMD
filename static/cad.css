@@ -1,11 +1,11 @@
 #drawingTabs {margin:-6px 0 22px}
-.cadHub {padding:18px 22px;margin-bottom:20px;border-radius:13px;border:1px solid var(--line);background:white}
+.cadHub {padding:14px 16px;margin-bottom:14px;border-radius:8px;border:1px solid var(--line);background:white}
 .cadHub h3 {font-size:17px}
 .cadRow,.cadActions {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .cadRow {justify-content:space-between}
 .cadHub p,.cadDetail p {font-size:14px;color:#50676b;margin:5px 0;line-height:1.55}
 .cadHub details {margin-top:10px;font-size:14px;overflow-wrap:anywhere}
-.cadHub summary,.cadDetail summary {cursor:pointer;font-weight:600;color:var(--green);padding-block:4px}
+.cadHub summary,.cadDetail summary {cursor:pointer;font-weight:510;color:var(--ink);padding-block:4px}
 .cadDetail {margin-top:18px;border-block:1px solid var(--rule);padding:15px 0;overflow-wrap:anywhere}
 .cadDetail h3 {margin:0}
 .cadActions {margin:12px 0}

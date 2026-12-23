@@ -14,7 +14,7 @@
 .pdfFields {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(110px,1fr);gap:14px}
 .pdfWatch,.pdfFoot {padding:16px 24px;background:#f9fbfa;border-top:1px solid var(--rule);min-height:76px}
 .pdfFoot {display:flex;align-items:center}
-#pdfState {color:var(--green);background:var(--tint);padding:4px 10px;font-size:12px;font-weight:600;border-radius:16px}
+#pdfState {color:var(--ink);background:var(--tint);padding:3px 8px;font-size:12px;font-weight:510;border-radius:999px}
 .pdfLimits {padding:14px 2px 22px}
 .pdfRecent {margin-bottom:36px}
 .pdfRecent>.pdfBar {padding:18px 24px}
@@ -27,7 +27,7 @@
 .pdfJob .pdfWarn,.pdfDetail .pdfWarn {color:#8c5011}
 .pdfSnippet {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
   white-space:normal;color:#455f61;line-height:1.5;font-size:13px;margin-top:5px;overflow-wrap:anywhere}
-.pdfSnippet b {color:var(--green);margin-right:5px}
+.pdfSnippet b {color:var(--ink);margin-right:5px}
 .pdfDetail {margin:22px 0;border-block:1px solid var(--rule);padding:16px 0}
 .pdfDetail .pdfBar {gap:10px;flex-wrap:wrap}
 .pdfDetail h3 {margin:0}
