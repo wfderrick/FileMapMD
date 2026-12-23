@@ -46,6 +46,16 @@ class HttpTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_homepage_uses_filemap_branding(self):
+        headers, data = self.request("/", raw=True)
+        self.assertIn(b"<title>FileMap", data)
+        self.assertIn(b">FileMap</a>", data)
+        self.assertIn(b'href="/logo.svg"', data)
+        logo_headers, logo = self.request("/logo.svg", raw=True)
+        self.assertEqual(logo_headers.get_content_type(), "image/svg+xml")
+        self.assertIn(b'viewBox="0 0 32 32"', logo)
+        self.assertNotIn(b"Sitefile", data)
+
     def test_server_readiness_discloses_no_paths(self):
         for prefix in ("", "/demo"):
             status = self.request(prefix + "/api/deployment")
@@ -53,7 +63,7 @@ class HttpTests(unittest.TestCase):
             self.assertNotIn("root", status)
             headers, data = self.request(prefix + "/api/deployment/guide")
             self.assertIn("attachment", headers["Content-Disposition"])
-            self.assertIn(b"Sitefile", data)
+            self.assertIn(b"FileMap", data)
 
     def test_pdf_control_isolation_and_mixed_demo_search(self):
         import time
@@ -289,7 +299,7 @@ class HttpTests(unittest.TestCase):
                 self.assertNotIn(private, json.dumps(state))
             export = "/api/pilot/report?run=" + quote(report["finished_at"])
             headers, data = self.request(export, raw=True)
-            self.assertTrue(headers["Content-Disposition"].startswith('attachment; filename="sitefile-folder-'))
+            self.assertTrue(headers["Content-Disposition"].startswith('attachment; filename="filemap-folder-'))
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertEqual(json.loads(data), report)
             self.request("/demo" + export, status=404)

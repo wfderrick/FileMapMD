@@ -24,6 +24,9 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 30));
     throw Error("Unexpected endpoint " + path);
   });
   await settle();
+  assert.equal(local.document.querySelector(".brand").textContent.trim(), "FileMap");
+  assert.match(local.document.title, /FileMap/);
+  assert.equal(local.document.querySelector(".brand img").getAttribute("src"), "/logo.svg");
   assert.equal(local.document.querySelectorAll(".serverChecks .state").length, 5);
   assert.equal(local.document.querySelector(".serverIntro a").pathname, "/api/deployment/guide");
   local.close();
@@ -145,6 +148,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 30));
     });
     await settle();
     const find = sel => site.document.querySelector(sel);
+    assert.equal(find(".brand").textContent.trim(), "FileMap");
+    assert.match(site.document.title, /FileMap/);
     assert.equal(find("#operations").hidden, role !== "Administrator");
     if (role === "Administrator") {
       find("#operations").open = true;

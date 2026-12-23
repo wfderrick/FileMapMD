@@ -11,7 +11,7 @@
 
 Back up the catalog and its managed files, then stop older console and worker processes before starting this version. Use the same version and database settings on every operator and worker host. Starting this version adds fields and tables to the existing database. SQLite uses schema version 5. PostgreSQL needs schema update privileges.
 
-**For existing records**, use the following command once with the same `SITEFILE_DATA_DIR` and, if applicable, `SITEFILE_POSTGRES_DSN` as the console. Run it during a quiet period for a large archive.
+**For existing records**, use the following command once with the same `FILEMAP_DATA_DIR` and, if applicable, `FILEMAP_POSTGRES_DSN` as the console. Run it during a quiet period for a large archive.
 
 ```powershell
 python -B worker.py enrich
@@ -56,8 +56,8 @@ Selections apply to the current page of 20. Only one candidate per document can 
 ## Interpret Health and history
 
 - **Overview** counts current records from enabled sources, stored copies and one-time links. Missing files have their own count. **Classified** means the current type differs from **Other**. **Assigned** means a property has been saved. A file with several pending candidates counts once in the dashboard. Click a count to review the corresponding records.
-- **Duplicates** compares current stored copies by SHA-256. Linked files with identical case-insensitive names and sizes are possible duplicates only. Sitefile reads no linked contents for this report. Different names can hide duplicates. Neither report deletes or merges files.
+- **Duplicates** compares current stored copies by SHA-256. Linked files with identical case-insensitive names and sizes are possible duplicates only. FileMap reads no linked contents for this report. Different names can hide duplicates. Neither report deletes or merges files.
 - **Revisions** groups separate records by normalized filename without explicit revision labels, extension, and shared context. Context uses property and project if assigned, then project, then the linked parent folder. Examples include `Rev B`, `R02` and `v3`. One unlabeled base file can appear with a labeled revision. The report identifies candidates for review and makes no determination about which plan is approved or superseded. Reports display up to 25 members per group.
-- **Document history** on a property shows all versions currently assigned to that property, in catalog addition order. Use each stored version’s download arrow to retrieve that version. A linked drawing points to a live file. Sitefile does not archive its previous bytes or create an audit log of every assignment.
+- **Document history** on a property shows all versions currently assigned to that property, in catalog addition order. Use each stored version’s download arrow to retrieve that version. A linked drawing points to a live file. FileMap does not archive its previous bytes or create an audit log of every assignment.
 
 Before expanding, test the rules against each representative share using [PILOT.md](PILOT.md) and follow [NETWORK.md](NETWORK.md). For optional PDF text and OCR, see [PDF.md](PDF.md). Path recognition does not inspect file contents or CAD geometry.

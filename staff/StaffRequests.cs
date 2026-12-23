@@ -41,7 +41,7 @@ internal sealed class StaffRequests(Session visitor, NpgsqlDataSource db, Window
                                 "ok", items.Count, stop);
             if (route == "search") return Results.Json(items);
             return Results.File(Csv(items), "text/csv; charset=utf-8",
-                $"sitefile-window-{input.Batch + 1}-{items.Count}-rows.csv");
+                $"filemap-window-{input.Batch + 1}-{items.Count}-rows.csv");
         }
 
         if (route is "nearby" or "preview")

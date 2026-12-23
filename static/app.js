@@ -73,7 +73,7 @@ async function request(path, obj, file) {
   }
   let res;
   try { res=await fetch(apiBase+path, init); }
-  catch { throw new Error("Cannot reach Sitefile. Check the server and try again."); }
+  catch { throw new Error("Cannot reach FileMap. Check the server and try again."); }
   const result = await res.json();
   if (!res.ok) throw new Error(result.error || "Unable to complete request.");
   return result;
@@ -282,20 +282,20 @@ async function route() {
   });
   $("#add").innerHTML=icon("plus")+(propMode()?"Add property":"Add files");
   if(mapMatch){
-    document.title="Property map · Sitefile"+(demo?" sample":"");
+    document.title="Property map · FileMap"+(demo?" sample":"");
     $("#heading").textContent="Map";
     $("#add").hidden=true;
     $("#controls").hidden=true;
     window.scrollTo(0,0);
     if(typeof mapPage!=="function"){
-      $("#mapContainer").innerHTML='<div class="empty"><h2>Restart Sitefile to enable the property map.</h2></div>';
+      $("#mapContainer").innerHTML='<div class="empty"><h2>Restart FileMap to enable the property map.</h2></div>';
       return;
     }
     return mapPage($("#mapContainer"),mapMatch[2]||"",mapMatch[1]||(mapMatch[2]?"calvert":""));
   }
   if(directory){
     $("#heading").textContent="County directory";
-    document.title="County directory · Sitefile";
+    document.title="County directory · FileMap";
     $("#search").placeholder="Search address, tax account, lot, plat or legal description";
     $("#search").value=directory[1]||"";
     $("#add").hidden=true;
@@ -304,7 +304,7 @@ async function route() {
     $("#results").textContent="";
     window.scrollTo(0,0);
     if(typeof refreshCounty!=="function"){
-      renderError(new Error("Restart Sitefile to enable the county directory."));
+      renderError(new Error("Restart FileMap to enable the county directory."));
       return;
     }
     return refresh();
@@ -316,7 +316,7 @@ async function route() {
     $("#heading").textContent="Drawings";
     $("#search").placeholder="Search drawings by project, address, layer or sheet";
     if(typeof cadHub==="function")cadHub($("#property"));
-    else $("#property").textContent="Restart Sitefile to enable Civil 3D tools.";
+    else $("#property").textContent="Restart FileMap to enable Civil 3D tools.";
   }
   if (match) {
     try {
@@ -347,7 +347,7 @@ async function route() {
     $("#pager").replaceChildren();
     return;
   }
-  document.title=$("#heading").textContent+" · Sitefile"+(demo?" sample":"");
+  document.title=$("#heading").textContent+" · FileMap"+(demo?" sample":"");
   if(typeof loadSavedSearchBar==="function")loadSavedSearchBar($("#savedBar"),section);
   window.scrollTo(0,0);
   await refresh();
@@ -710,7 +710,7 @@ function linkFolder(parent) {
   if (demo) return;
   formDialog("Link a project folder",
     '<p>Search existing drawings and documents without copying them. Choose a folder on this computer or a connected drive. You can review the scan before saving.</p>'+
-    '<div class="notice">Sitefile will include subfolders. Select only project folders that you want in this local library. Original files must stay accessible.</div>',
+    '<div class="notice">FileMap will include subfolders. Select only project folders that you want in this local library. Original files must stay accessible.</div>',
     "Choose folder",async (_,button)=>{
       button.textContent="Selecting and scanning…";
       const preview=await request("folders/preview",{});
@@ -737,7 +737,7 @@ function reviewFolder(preview,parent) {
       const message=plural(result.created,"new link")+" · "+result.updated+" updated · "+result.unchanged+" unchanged";
       if (result.errors) {
         modal("Scan completed with errors",'<div class="detail"><h3>'+message+'</h3><p>'+plural(result.errors,"error")+
-          '. Check the Sitefile console for paths. Correct any access issues and repeat the scan.</p></div>');
+          '. Check the FileMap console for paths. Correct any access issues and repeat the scan.</p></div>');
       } else toast(message);
     });
   const getId=preview.eligible?propertyPicker(el,property):null;

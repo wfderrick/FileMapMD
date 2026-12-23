@@ -1,4 +1,4 @@
-"""Fictional two-page Sitefile demo. Only the field report needs OCR."""
+"""Fictional two-page FileMap demo. Only the field report needs OCR."""
 
 from contextlib import closing
 import zlib

@@ -1,10 +1,10 @@
 # Pilot a shared engineering archive
 
-This release is a pilot. Default scans index file metadata and links. [PDF text and OCR](PDF.md) can be enabled separately for approved files. Sitefile leaves source files and Civil 3D references in place. Operators can [inspect selected DWG and DXF files](CAD.md) independently of folder scans. Each source can have its own settings. An interactive map is outside this release.
+This release is a pilot. Default scans index file metadata and links. [PDF text and OCR](PDF.md) can be enabled separately for approved files. FileMap leaves source files and Civil 3D references in place. Operators can [inspect selected DWG and DXF files](CAD.md) independently of folder scans. Each source can have its own settings. An interactive map is outside this release.
 
 ## Choose a small first project
 
-Start Sitefile and open **Explore sample library → Sources** before connecting a real folder. Verify the two fictional sources and review their suggested matches. Changes here are temporary.
+Start FileMap and open **Explore sample library → Sources** before connecting a real folder. Verify the two fictional sources and review their suggested matches. Changes here are temporary.
 
 For a company pilot, start with a representative project on a single share. Select one with site plans, house locations, survey data, and Civil 3D dependencies. Have the server administrator choose the source identity, a protected local data directory outside Git, and a recoverable backup location. The indexer needs read and directory-list access to the project. It does not need write access there.
 
@@ -14,7 +14,7 @@ Before registering a folder, use **Sources → Pilot** or the independent [pilot
 
 ## Register sources
 
-In **Sources → Add source**, select an approved folder using the desktop picker on the host running Sitefile. Use canonical UNC paths such as `\\fileserver\Surveys\Calvert`. If the server lacks an interactive desktop use the CLI below. A saved source can have these settings.
+In **Sources → Add source**, select an approved folder using the desktop picker on the host running FileMap. Use canonical UNC paths such as `\\fileserver\Surveys\Calvert`. If the server lacks an interactive desktop use the CLI below. A saved source can have these settings.
 
 | Setting | Effect |
 | --- | --- |
@@ -33,7 +33,7 @@ Avoid duplicate paths to the same share. The worker rejects overlapping canonica
 Use the same code version, local data directory, and database configuration for both processes. For PostgreSQL follow [POSTGRES.md](POSTGRES.md) first. The example commands use PowerShell from the repository root. Replace the server and share names.
 
 ```powershell
-$env:SITEFILE_DATA_DIR = 'D:\SitefileData'
+$env:FILEMAP_DATA_DIR = 'D:\FileMapData'
 python worker.py add '\\fileserver\Surveys\Calvert' --name Surveys --extensions dwg,dxf,pdf --exclude Temp,Superseded --interval-minutes 720
 python worker.py add '\\fileserver\Projects\Pilot' --name Design --interval-minutes 1440
 python worker.py list

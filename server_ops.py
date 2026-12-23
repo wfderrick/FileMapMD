@@ -11,6 +11,7 @@ import subprocess
 import sys
 import uuid
 
+from filemap_env import pop_setting, setting
 from library import AppError, timestamp
 
 
@@ -24,9 +25,9 @@ def heartbeat(db, state, watched=0, pending=0):
 
 def connect():
     import psycopg
-    dsn = os.environ.get("SITEFILE_POSTGRES_DSN")
+    dsn = setting("POSTGRES_DSN")
     if not dsn:
-        raise AppError("Configure SITEFILE_POSTGRES_DSN for the dedicated server.")
+        raise AppError("Configure FILEMAP_POSTGRES_DSN for the dedicated server.")
     return psycopg.connect(dsn, connect_timeout=10)
 
 
@@ -106,7 +107,7 @@ def pg_environment():
     # Use the same libpq connection settings in the child. Keep passwords off command lines.
     from psycopg.conninfo import conninfo_to_dict
     env = os.environ.copy()
-    settings = conninfo_to_dict(env.pop("SITEFILE_POSTGRES_DSN"))
+    settings = conninfo_to_dict(pop_setting(env, "POSTGRES_DSN"))
     supported = {"host", "port", "hostaddr", "user", "password", "database", "service", "passfile",
                  "sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "gssencmode",
                  "channel_binding", "target_session_attrs"}

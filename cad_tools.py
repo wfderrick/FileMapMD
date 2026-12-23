@@ -8,6 +8,7 @@ import subprocess
 import threading
 
 import health
+from filemap_env import is_app_env, setting
 from library import AppError, positive, timestamp
 
 ROOT = Path(__file__).resolve().parent
@@ -28,7 +29,7 @@ CREATE INDEX IF NOT EXISTS cad_family ON document_facts(family,extension,documen
 def civil_exe():
     if os.name != "nt":
         return None
-    configured = os.environ.get("SITEFILE_ACAD_EXE")
+    configured = setting("ACAD_EXE")
     if configured:
         exe = Path(configured)
         if exe.is_absolute() and exe.name.lower() == "acad.exe" and exe.is_file():
@@ -113,7 +114,7 @@ def _slot():
 def _run(ext, handle=None):
     if not READER.is_file():
         raise AppError("Run Setup CAD tools.cmd on the operator computer.", 503)
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("SITEFILE_", "PG"))}
+    env = {k: v for k, v in os.environ.items() if not is_app_env(k) and not k.upper().startswith("PG")}
     try:
         result = subprocess.run([str(READER), ext], stdin=handle or subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=READER.parent,

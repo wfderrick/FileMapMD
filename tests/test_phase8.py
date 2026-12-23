@@ -105,3 +105,4 @@ class ChangeTests(unittest.TestCase):
                 self.skipTest("Install PostgreSQL tools to check env mapping.")
             self.assertEqual(env["PGDATABASE"], "one")
             self.assertNotIn("SITEFILE_POSTGRES_DSN", env)
+            self.assertNotIn("FILEMAP_POSTGRES_DSN", env)

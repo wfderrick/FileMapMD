@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Sitefile - Drawing reader and Civil 3D add-in
+title FileMap - Drawing reader and Civil 3D add-in
 dotnet restore cad\Reader --locked-mode
 if errorlevel 1 goto failed
 dotnet publish cad\Reader -c Release --no-restore -o cad\bin\Reader

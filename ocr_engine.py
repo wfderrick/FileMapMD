@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from filemap_env import setting
+
 
 class OCRError(RuntimeError):
     """A page could not be read. Messages are safe for the application log."""
@@ -31,7 +33,7 @@ def _tesseract(args, data, timeout):
 
 def _find_tesseract():
     executable = "tesseract.exe" if sys.platform == "win32" else "tesseract"
-    for path in (os.environ.get("SITEFILE_TESSERACT"), shutil.which(executable)):
+    for path in (setting("TESSERACT"), shutil.which(executable)):
         if not path or not Path(path).is_absolute():
             continue
         if sys.platform == "win32" and Path(path).suffix.lower() != ".exe":

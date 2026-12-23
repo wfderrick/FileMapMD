@@ -78,7 +78,7 @@
   #sourcesPage:has(.pilotReport) :is(.sourceTabs,.sourceHead,#pilotForm,#recentPilots,.pilotRetention,.pilotFooter>div) {display:none}
   .pilotGrid {display:block;padding:0}
   .pilotReport {border:none;padding:0;box-shadow:none}
-  .pilotReport::before {content:"Sitefile  /  Indexing pilot";display:block;font-size:14px;margin-bottom:15px}
+  .pilotReport::before {content:"FileMap  /  Indexing pilot";display:block;font-size:14px;margin-bottom:15px}
   .pilotReport th,.pilotReport td {padding:4px 8px}
   .pilotTypes,.pilotInventory,.pilotFooter {break-inside:avoid}
 }

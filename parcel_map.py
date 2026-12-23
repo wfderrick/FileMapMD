@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 import uuid
 
 from calvert import account_id
+from filemap_env import setting
 from library import AppError, CATEGORIES, clean, positive
 import maryland
 
@@ -906,7 +907,7 @@ def _latlon_to_tile(lat: float, lon: float, z: int):
 
 
 def _default_cache_limit() -> int:
-    raw = os.environ.get("SITEFILE_MAP_CACHE_MB", str(DEFAULT_CACHE_MB))
+    raw = setting("MAP_CACHE_MB", str(DEFAULT_CACHE_MB))
     try:
         mb = int(raw)
     except ValueError:
@@ -995,7 +996,7 @@ def _fetch_parcels(params: dict) -> list[dict]:
         "f": "geojson",
     })
     req = Request(PARCEL_QUERY_URL + "?" + query, headers={
-        "User-Agent": "Sitefile/0.9 (local civil engineering catalog)",
+        "User-Agent": "FileMap/0.9 (local civil engineering catalog)",
         "Accept": "application/json",
     })
     try:
@@ -1040,7 +1041,7 @@ def _sample_lot_polygon(rec: dict):
 
 def _fetch_tile(url: str, magic: bytes, *, max_bytes: int = MAX_TILE_BYTES, timeout: float = 10.0, retries: int = 1) -> bytes:
     req = Request(url, headers={
-        "User-Agent": "Sitefile/0.9 (local civil engineering catalog)",
+        "User-Agent": "FileMap/0.9 (local civil engineering catalog)",
         "Accept": "image/png,image/jpeg,*/*;q=0.5",
     })
     last_exc = None
@@ -1082,7 +1083,7 @@ class MapService:
         self._snapshot = None
         self._county_cache = {}
         self._offline_file = db.data_dir / "map-offline"
-        self.force_offline = os.environ.get("SITEFILE_MAP_OFFLINE") == "1"
+        self.force_offline = setting("MAP_OFFLINE") == "1"
         self.offline = self.force_offline or self._offline_file.exists()
 
     def set_offline(self, enabled):

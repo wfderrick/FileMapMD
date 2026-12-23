@@ -297,8 +297,8 @@ const staffDesk = (() => {
       if (exportRequest !== req) return;
       const url = URL.createObjectURL(blob);
       const link = node("a");
-      const name = res.headers.get("Content-Disposition")?.match(/sitefile-window-\d+-\d+-rows\.csv/i);
-      link.download = name?.[0] || "Sitefile-batch-" + (batch + 1) + ".csv";
+      const name = res.headers.get("Content-Disposition")?.match(/(?:filemap|sitefile)-window-\d+-\d+-rows\.csv/i);
+      link.download = name?.[0] || "FileMap-batch-" + (batch + 1) + ".csv";
       link.href = url;
       document.body.append(link);
       link.click();

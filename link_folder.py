@@ -13,7 +13,7 @@ def pick_folder():
         root = tk.Tk()
         root.withdraw()
         try:
-            return askdirectory(parent=root, title="Sitefile - Choose a project folder", mustexist=True)
+            return askdirectory(parent=root, title="FileMap - Choose a project folder", mustexist=True)
         finally:
             root.destroy()
     except ImportError:
@@ -21,7 +21,7 @@ def pick_folder():
 
 
 def main():
-    print("Sitefile  |  Link a project folder to the local library\n"
+    print("FileMap   |  Link a project folder to the local library\n"
           "Select a folder to preview its files. Originals will stay where they are.\n")
     folder = pick_folder()
     if not folder:
@@ -50,7 +50,7 @@ def main():
         print("Canceled.")
         return 0
     code = catalog(args + ["--apply"])
-    print("Refresh the Documents page in Sitefile to see the results.")
+    print("Refresh the Documents page in FileMap to see the results.")
     return code
 
 

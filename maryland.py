@@ -321,7 +321,7 @@ def ensure_spatial_index(path) -> bool:
 
 
 def _read_url(url, *, limit=16 * 1024**2, timeout=90, label="Maryland Open Data"):
-    req = Request(url, headers={"User-Agent": "Sitefile/1.0 (local civil engineering catalog)", "Accept": "application/json"})
+    req = Request(url, headers={"User-Agent": "FileMap/1.0 (local civil engineering catalog)", "Accept": "application/json"})
     last_error = ""
     for attempt in range(5):
         try:

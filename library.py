@@ -1,4 +1,4 @@
-"""Sitefile's local catalog. Stored copies are immutable, linked files stay in place."""
+"""FileMap's local catalog. Stored copies are immutable, linked files stay in place."""
 from __future__ import annotations
 
 import datetime as dt
@@ -10,6 +10,8 @@ import stat
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+
+from filemap_env import setting
 
 CATEGORIES = (
     "Site plan", "House location", "Boundary survey", "Subdivision plat", "Grading plan",
@@ -90,7 +92,7 @@ class AppError(Exception):
 
 
 def default_data_dir():
-    return Path(os.environ.get("SITEFILE_DATA_DIR") or Path(__file__).resolve().parent / "data")
+    return Path(setting("DATA_DIR") or Path(__file__).resolve().parent / "data")
 
 
 def timestamp():
@@ -212,7 +214,7 @@ def full_schema():
 
 def open_library(data_dir):
     """An explicit PostgreSQL setting must never silently open another catalog."""
-    dsn = os.environ.get("SITEFILE_POSTGRES_DSN")
+    dsn = setting("POSTGRES_DSN")
     if dsn:
         try:
             from sitefile_postgres import PostgresLibrary
@@ -230,7 +232,7 @@ class Library:
         self.database = self.data_dir / "library.sqlite3"
         with self.connection() as conn:
             if conn.execute("PRAGMA user_version").fetchone()[0] > 5:
-                raise AppError("This library requires a newer version of Sitefile.")
+                raise AppError("This library requires a newer version of FileMap.")
             conn.execute("PRAGMA journal_mode=WAL")
             from organization import ADDITIONS
             conn.executescript("BEGIN IMMEDIATE;\n" + full_schema())

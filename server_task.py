@@ -22,8 +22,10 @@ def main():
     if not args.service_file.is_absolute() or not args.service_file.is_file():
         parser.error("Use the absolute path to the protected libpq service file.")
     os.environ["PGSERVICEFILE"] = str(args.service_file)
-    os.environ["SITEFILE_POSTGRES_DSN"] = "service=sitefile"
-    os.environ["SITEFILE_DATA_DIR"] = str(args.data_dir)
+    os.environ["FILEMAP_POSTGRES_DSN"] = "service=sitefile"
+    os.environ["FILEMAP_DATA_DIR"] = str(args.data_dir)
+    os.environ.setdefault("SITEFILE_POSTGRES_DSN", "service=sitefile")
+    os.environ.setdefault("SITEFILE_DATA_DIR", str(args.data_dir))
     if args.job == "worker":
         import worker
         sys.argv = ["worker.py", "run", "--watch", "--require-postgres"]

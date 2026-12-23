@@ -23,7 +23,7 @@ def choose_folder() -> Path | None:
         )
         return Path(result.stdout.decode("utf-8")) if result.stdout else None
     except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
-        raise AppError("Cannot open the folder picker. Run Sitefile on a desktop with "
+        raise AppError("Cannot open the folder picker. Run FileMap on a desktop with "
                        "Python's Tk support installed, or use catalog_folder.py.", 503) from exc
 
 

@@ -1,10 +1,10 @@
-# Sitefile indexing pilot
+# FileMap indexing pilot
 
 Use this test to decide which project folders and file filters to try first. The pilot reads filenames, paths, file sizes and modification times. It builds a temporary SQLite catalog, scans the same folder again, times searches, then removes the temporary catalog. It leaves the project tree and the live catalog unchanged.
 
 ## Try the built-in simulation
 
-1. Start **Start Sitefile.cmd** on a trusted operator workstation. Open **Sources → Pilot**.
+1. Start **Start FileMap.cmd** on a trusted operator workstation. Open **Sources → Pilot**.
 2. Keep **Simulated files** selected, enter **1000**, then click **Run pilot**. The sample library also offers this option.
 3. Look for 400 CAD, 400 PDF and 200 other files. For an uninterrupted run, the rescan should show 1,000 unchanged files and zero new records. Expand **Document types inferred from filenames** to see the site plans and house locations.
 4. Use **Save JSON** to keep a report, or **Print report** to print the comparison. The console keeps the five most recent reports per library in memory until the server stops. Reports contain dates, timings and totals, with no paths, filenames, filter text, project numbers or search terms.
@@ -32,7 +32,7 @@ python -B pilot.py --sample --limit 1000
 python -B pilot.py --folder '\\fileserver\Surveys\PilotProject' --limit 1000 --extensions dwg,pdf --exclude Temp,Superseded --output "$env:USERPROFILE\Documents\pilot-survey-01.json"
 ```
 
-The CLI ignores `SITEFILE_POSTGRES_DSN`. Set `SITEFILE_DATA_DIR` or supply `--data-dir` to identify the active catalog to skip if it differs from the default. Keep the live catalog outside the folders being indexed. The pilot will reject the catalog itself and any project containing the temporary storage root.
+The CLI ignores `FILEMAP_POSTGRES_DSN`. Set `FILEMAP_DATA_DIR` or supply `--data-dir` to identify the active catalog to skip if it differs from the default. Keep the live catalog outside the folders being indexed. The pilot will reject the catalog itself and any project containing the temporary storage root.
 
 An exit code of 0 indicates two complete passes with files in the rescan. A partial or empty result returns 2 and still produces a report. The argument parser also uses 2 for malformed arguments, with an error instead of a report. A setup or storage failure returns 1. Ctrl+C interrupts the CLI.
 

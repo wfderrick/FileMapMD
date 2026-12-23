@@ -1,6 +1,3 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-title Sitefile - Local document library
-python -B app.py --open
-if errorlevel 1 pause
+rem Compatibility launcher. FileMap was previously named Sitefile.
+call "%~dp0Start FileMap.cmd"

@@ -1,12 +1,12 @@
 # Search inside PDFs
 
-PDF text is optional. Start with the fictional sample, then try a few approved files before enabling automatic processing. Sitefile reads the current PDF locally. It saves searchable text in the catalog and leaves the original file, metadata and property assignment unchanged.
+PDF text is optional. Start with the fictional sample, then try a few approved files before enabling automatic processing. FileMap reads the current PDF locally. It saves searchable text in the catalog and leaves the original file, metadata and property assignment unchanged.
 
 ## Set up the worker
 
-1. Back up an existing library before upgrading. Use the same Sitefile version on the console and worker. See [Upgrade an existing library](ORGANIZATION.md#upgrade-an-existing-library).
-2. On the Windows computer that will process the files, run **Setup PDF tools.cmd** from the repository. It installs the PDF tools in a separate `.pdf-venv` folder. For a desktop installation, this is the computer running **Start Sitefile.cmd**.
-3. For scanned pages, enable English OCR in the Windows language options or install Tesseract with English language data. Make `tesseract.exe` available on the worker account's `PATH` or set `SITEFILE_TESSERACT` to its full executable path. Restart the worker after changing its environment. Embedded text works without an OCR engine.
+1. Back up an existing library before upgrading. Use the same FileMap version on the console and worker. See [Upgrade an existing library](ORGANIZATION.md#upgrade-an-existing-library).
+2. On the Windows computer that will process the files, run **Setup PDF tools.cmd** from the repository. It installs the PDF tools in a separate `.pdf-venv` folder. For a desktop installation, this is the computer running **Start FileMap.cmd**.
+3. For scanned pages, enable English OCR in the Windows language options or install Tesseract with English language data. Make `tesseract.exe` available on the worker account's `PATH` or set `FILEMAP_TESSERACT` to its full executable path. Restart the worker after changing its environment. Embedded text works without an OCR engine.
 
 ## Verify both pages
 
@@ -29,7 +29,7 @@ Return to the local library. Each of these choices is independent.
 
 | Mode | When to use it |
 | --- | --- |
-| Automatic | Start here for mixed reports. Sitefile uses embedded text where available and tries OCR on pages with little usable text. |
+| Automatic | Start here for mixed reports. FileMap uses embedded text where available and tries OCR on pages with little usable text. |
 | Embedded text only | Read the PDF text layer quickly. Image-only pages stay unsearchable. |
 | Force OCR | Try this when selectable text is garbled. The worker attempts OCR on every page, which takes longer. |
 
@@ -41,7 +41,7 @@ Check addresses, account numbers, engineering notes and dimensions against the o
 
 The worker processes one PDF at a time. Set the processing window in the worker's local hours. Equal start and end hours allow processing all day. Increase the delay between files to reduce load. Pausing lets the current PDF finish before another starts.
 
-The desktop console runs a worker by default. For a [separate worker](NETWORK.md#run-a-separate-worker), run `python worker.py run` from the repository and start the console in another session with `python app.py --external-worker --open`. Use the same `SITEFILE_DATA_DIR` and, for PostgreSQL, `SITEFILE_POSTGRES_DSN` in both sessions.
+The desktop console runs a worker by default. For a [separate worker](NETWORK.md#run-a-separate-worker), run `python worker.py run` from the repository and start the console in another session with `python app.py --external-worker --open`. Use the same `FILEMAP_DATA_DIR` and, for PostgreSQL, `FILEMAP_POSTGRES_DSN` in both sessions.
 
 Use `python worker.py pdf-status` on the worker host to check the queue and local tools. If PDF support is missing, jobs wait until a worker with PDF tools starts. If only OCR is missing, automatic mode still indexes embedded text and flags pages requiring OCR. To test a single job without a continuous worker, run `python worker.py pdf-once`.
 
@@ -52,7 +52,7 @@ Use `python worker.py pdf-status` on the worker host to check the queue and loca
 | Partial or no text | Check for skipped scans, unavailable OCR and processing limits. Review the PDF directly for anything missing. |
 | Failed | Check file access under the worker account, size, password protection and file integrity. Resolve the problem before retrying. |
 
-The input limit is 128 MiB per PDF. Sitefile reads up to 100 pages and keeps up to 120,000 characters per document. Each extraction subprocess has a 240-second timeout. A search that returns no matches cannot rule out information elsewhere in the PDF.
+The input limit is 128 MiB per PDF. FileMap reads up to 100 pages and keeps up to 120,000 characters per document. Each extraction subprocess has a 240-second timeout. A search that returns no matches cannot rule out information elsewhere in the PDF.
 
 ## Protect and remove text
 
