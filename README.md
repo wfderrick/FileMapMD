@@ -83,6 +83,12 @@ PDF processing is opt-in. Index one document from its details, queue a small bat
 
 Open **Sources → Pilot**. Run the 1,000-file simulation or choose an approved project folder in the local library. Compare initial and repeat scans, check repeated names and long paths, then save a report. The test uses a disposable SQLite catalog. To run independently of the operator console and scheduled worker, use `python -B pilot.py --sample`. See [PILOT.md](PILOT.md) for limits and the server workflow.
 
+## Import an Ajera job sheet
+
+Open **Sources → Workflows** and choose a Deltek Ajera project or billing export (`.csv` or `.xlsx`). Preview the detected columns, correct any mapping, then import. Re-importing the same job or project number updates the existing record.
+
+Sitefile matches properties only from a site/project address, tax account or parcel, or subdivision and lot. A client billing address is stored as a labeled clue and is never used to auto-assign a property. After import, project folders whose names contain a confident job number inherit that property for the files inside. Ambiguous folders, partial matches, and billing-only jobs appear under **Match review** so staff can assign the whole folder in one step.
+
 ## Index shared project folders
 
 1. Open **Sources → Add source** and select a project folder. Give the source a name. For a server pilot, use a UNC share path the worker can read.
@@ -164,6 +170,7 @@ Run `python -B -m unittest discover -v` from the repository root. Tests create d
 - `indexer.py` and `worker.py` handle repeat scans. `matching.py` manages proposed links. `sitefile_postgres.py` is the active optional database adapter.
 - `recognition.py` interprets paths, `organization.py` tracks recognized values, corrections and version history, and `health.py` reports coverage, potential duplicates and revisions.
 - `pilot.py`, `pilot_engine.py` and `pilot_sample.py` run bounded tests and generate disposable fixtures.
+- `ajera.py` imports Ajera job sheets, resolves site/parcel matches, and links confident project folders.
 - `app.py` serves the local browser UI and JSON endpoints. `static/` contains plain HTML, CSS, JavaScript, and original SVG artwork.
 - `catalog_folder.py` handles scanning and CLI imports. `folder_import.py` handles native selection and confirmation from the browser.
 - `demo.py` builds fictional PDFs, DXF linework, and CSV files in the separate sample library.

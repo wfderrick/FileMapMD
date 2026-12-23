@@ -44,56 +44,6 @@ CREATE TABLE IF NOT EXISTS source_files (
     missing INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS source_files_status ON source_files(source_id,missing,version_id);
-
--- Multi-share connection infrastructure (Phase 1 migration)
-CREATE TABLE IF NOT EXISTS share_connections (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    share_path TEXT NOT NULL UNIQUE,
-    domain TEXT NOT NULL DEFAULT '',
-    username TEXT NOT NULL DEFAULT '',
-    password_encrypted TEXT NOT NULL DEFAULT '',
-    mount_point TEXT NOT NULL DEFAULT '',
-    auth_type TEXT NOT NULL DEFAULT 'windows',
-    status TEXT NOT NULL DEFAULT 'disconnected',
-    connected_at TEXT NOT NULL DEFAULT '',
-    last_verified TEXT NOT NULL DEFAULT '',
-    reconnect_attempts INTEGER NOT NULL DEFAULT 0,
-    max_reconnect_attempts INTEGER NOT NULL DEFAULT 3,
-    created_at TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT '',
-    notes TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_share_connections_status ON share_connections(status);
-CREATE INDEX IF NOT EXISTS idx_share_connections_path ON share_connections(share_path);
-
-CREATE TABLE IF NOT EXISTS drive_rules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    share_id INTEGER NOT NULL REFERENCES share_connections(id) ON DELETE CASCADE,
-    rule_type TEXT NOT NULL CHECK(rule_type IN ('extension_filter', 'exclude_pattern', 'throttle', 'priority', 'access_control')),
-    rule_value TEXT NOT NULL DEFAULT '',
-    priority INTEGER NOT NULL DEFAULT 0,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT '',
-    created_by TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_drive_rules_share ON drive_rules(share_id);
-CREATE INDEX IF NOT EXISTS idx_drive_rules_type ON drive_rules(rule_type);
-
-CREATE TABLE IF NOT EXISTS windows_permissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    share_id INTEGER NOT NULL REFERENCES share_connections(id) ON DELETE CASCADE,
-    path TEXT NOT NULL DEFAULT '',
-    account TEXT NOT NULL DEFAULT '',
-    permission_type TEXT NOT NULL DEFAULT '',
-    inherited INTEGER NOT NULL DEFAULT 0,
-    raw_sddl TEXT NOT NULL DEFAULT '',
-    scanned INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT '',
-    last_verified TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_windows_perms_share ON windows_permissions(share_id);
-CREATE INDEX IF NOT EXISTS idx_windows_perms_path ON windows_permissions(path);
 """
 
 BATCH_SIZE = 100
@@ -387,6 +337,8 @@ class _Scan:
                 result, version, document = self.db.index_file(conn, path, info, facts=facts)
                 counts[result] += 1
                 self.matcher.suggest(conn, document, relative, facts)
+                from ajera import inherit_document
+                inherit_document(conn, self.db, document, path)
                 ids.append(version)
                 if path.suffix.lower() == ".pdf":
                     pdfs[version] = (document, result)
@@ -464,5 +416,11 @@ class _Scan:
                         matching.suggest_from_counties(self.db, hub, limit=500)
                 finally:
                     hub.close()
+            except Exception:
+                pass
+            try:
+                import ajera
+                if ajera.status(self.db)["jobs"]:
+                    ajera.match_folders(self.db)
             except Exception:
                 pass
