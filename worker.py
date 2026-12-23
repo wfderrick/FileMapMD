@@ -1,4 +1,4 @@
-"""Manage approved roots and run Sitefile without a browser or desktop session."""
+"""Manage approved roots and run FileMap without a browser or desktop session."""
 import argparse
 import json
 import logging
@@ -40,9 +40,9 @@ def main():
     opts = parser.parse_args()
     logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
     if getattr(opts, "require_postgres", False):
-        import os
-        if not os.environ.get("SITEFILE_POSTGRES_DSN"):
-            raise AppError("The server worker requires SITEFILE_POSTGRES_DSN.")
+        from filemap_env import setting
+        if not setting("POSTGRES_DSN"):
+            raise AppError("The server worker requires FILEMAP_POSTGRES_DSN.")
     worker = Indexer(open_library(opts.data_dir))
     pdf = PDFWorker(worker.db)
     settings = {k: v for k, v in vars(opts).items()
@@ -65,7 +65,7 @@ def main():
             monitor = Monitor(worker)
         worker.start()
         pdf.start()
-        print("Sitefile indexer running. Press Ctrl+C to stop.", flush=True)
+        print("FileMap indexer running. Press Ctrl+C to stop.", flush=True)
         try:
             next_report = 0
             while not done.is_set():

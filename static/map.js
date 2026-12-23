@@ -1295,7 +1295,7 @@ function mapRenderInspector(st, data) {
 function mapOpenAssignDialog(st, p, shape) {
   const dlg = modal("Assign file to parcel",
     `<div class="detail">
-      <p>Pick a file to link to <b>${esc(p.address || p.parcel_id)}</b> (${esc(p.county || "Calvert")} · ${esc(p.parcel_id)}). If this parcel isn’t in Properties yet, Sitefile creates it automatically.</p>
+      <p>Pick a file to link to <b>${esc(p.address || p.parcel_id)}</b> (${esc(p.county || "Calvert")} · ${esc(p.parcel_id)}). If this parcel isn’t in Properties yet, FileMap creates it automatically.</p>
       <div class="mapAssignBar">
         <input type="search" data-assign-q placeholder="Search filename, title, or project…" maxlength="160">
         <label><input type="checkbox" data-assign-all>Show assigned</label>

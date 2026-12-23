@@ -26,12 +26,14 @@ Configure these environment variables in the IIS application’s protected servi
 
 | Variable | Value |
 | --- | --- |
-| `SITEFILE_STAFF_GROUP` | Reader group such as `EXAMPLE\Readers` |
-| `SITEFILE_ENGINEER_GROUP` | Optional engineer group with exact project lookup |
-| `SITEFILE_ADMIN_GROUP` | Optional administrator group with project lookup, health and recent activity |
-| `SITEFILE_STAFF_ROOTS` | Semicolon-separated UNC folder roots. Example `\\fileserver\Surveys\Calvert;\\fileserver\Design\Pilot` |
-| `SITEFILE_STAFF_KEYS` | Optional directory for ASP.NET data-protection keys if the service profile is unavailable. Use an access-controlled folder outside the published site. Keys there use Windows DPAPI under the app pool identity. |
-| `SITEFILE_STAFF_DB` | An Npgsql connection string for the restricted portal login, using your approved authentication and certificate verification settings. This is separate from the Python DSN. |
+| `FILEMAP_STAFF_GROUP` | Reader group such as `EXAMPLE\Readers` |
+| `FILEMAP_ENGINEER_GROUP` | Optional engineer group with exact project lookup |
+| `FILEMAP_ADMIN_GROUP` | Optional administrator group with project lookup, health and recent activity |
+| `FILEMAP_STAFF_ROOTS` | Semicolon-separated UNC folder roots. Example `\\fileserver\Surveys\Calvert;\\fileserver\Design\Pilot` |
+| `FILEMAP_STAFF_KEYS` | Optional directory for ASP.NET data-protection keys if the service profile is unavailable. Use an access-controlled folder outside the published site. Keys there use Windows DPAPI under the app pool identity. |
+| `FILEMAP_STAFF_DB` | An Npgsql connection string for the restricted portal login, using your approved authentication and certificate verification settings. This is separate from the Python DSN. |
+
+The matching `SITEFILE_STAFF_*` names still work when the `FILEMAP_*` variable is unset. If both are set, FileMap uses the `FILEMAP_*` value.
 
 The app rejects non-HTTPS requests, missing Windows identities and users outside all configured groups. It checks candidates in groups of 60. It only returns results for allowed UNC paths it can open for reading while impersonating the signed-in user. Local paths, reparse points, inaccessible parents, disconnected paths, and unreadable or exclusively locked files are omitted. An empty batch may precede a batch of accessible results. Search may match catalog notes, project numbers and related property fields, so apply the same sensitivity rules to that metadata as to the linked files.
 

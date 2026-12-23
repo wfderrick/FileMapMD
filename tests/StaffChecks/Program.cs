@@ -44,7 +44,8 @@ Expect(!reader.CanProject && !reader.CanMonitor && engineer.CanProject && !engin
        admin.CanProject && admin.CanMonitor, "Role capabilities");
 Console.WriteLine("Passed role and permission checks.");
 
-if (Environment.GetEnvironmentVariable("SITEFILE_DRILL_CONNECTION") is { Length: > 0 } connection)
+if ((Environment.GetEnvironmentVariable("FILEMAP_DRILL_CONNECTION")
+     ?? Environment.GetEnvironmentVariable("SITEFILE_DRILL_CONNECTION")) is { Length: > 0 } connection)
 {
     await using var db = Npgsql.NpgsqlDataSource.Create(connection);
     await reader.Audit(db, "search", "ok", 1, default);

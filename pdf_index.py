@@ -143,7 +143,7 @@ def _invoke(mode, file=None):
     venv = ROOT / ".pdf-venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     python = str(venv) if venv.is_file() else sys.executable
     environment = {k: v for k, v in os.environ.items()
-                   if not k.upper().startswith(("PG", "SITEFILE_POSTGRES", "PYTHONPATH", "PYTHONHOME"))}
+                   if not k.upper().startswith(("PG", "SITEFILE_POSTGRES", "FILEMAP_POSTGRES", "PYTHONPATH", "PYTHONHOME"))}
     try:
         task = subprocess.run([python, "-B", "-s", str(ROOT / "pdf_task.py"), mode],
                               stdin=file if file else subprocess.DEVNULL, stdout=subprocess.PIPE,

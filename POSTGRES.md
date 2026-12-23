@@ -1,6 +1,6 @@
 # Optional PostgreSQL catalog
 
-SQLite remains the default for the local pilot. Set `SITEFILE_POSTGRES_DSN` only on the host running the library and indexer to opt in to PostgreSQL. The sample library stays isolated in temporary SQLite storage. A database connection alone does not authenticate employees or check their Windows file permissions.
+SQLite remains the default for the local pilot. Set `FILEMAP_POSTGRES_DSN` only on the host running the library and indexer to opt in to PostgreSQL. The sample library stays isolated in temporary SQLite storage. A database connection alone does not authenticate employees or check their Windows file permissions.
 
 ## Prepare a pilot
 
@@ -16,8 +16,8 @@ python -m venv .venv
 The examples below assume an administrator has configured a PostgreSQL client service named `sitefile_pilot` on this host. A libpq connection string also works. Keep passwords out of the command line, source tree and logs.
 
 ```powershell
-$env:SITEFILE_POSTGRES_DSN = "service=sitefile_pilot"
-$env:SITEFILE_DATA_DIR = "D:\SitefileData"
+$env:FILEMAP_POSTGRES_DSN = "service=sitefile_pilot"
+$env:FILEMAP_DATA_DIR = "D:\FileMapData"
 ```
 
 ## Copy an existing SQLite library
@@ -40,10 +40,10 @@ Migration leaves source files, linked project folders and managed copies in plac
 
 Compare record counts, a parcel search, a linked drawing and both current and prior stored versions with the original. Verify a small source scan and manual match review before attempting larger archives. Keep the same environment when launching any separate indexing or import command. Environment settings shown here affect only this PowerShell session and its child processes.
 
-Back up the PostgreSQL catalog and managed `files` directory together while writers are stopped. Back up linked originals separately. The retained SQLite file is a pre-migration snapshot. Changes made in PostgreSQL do not sync back to it. To revert before any production writes, stop writers and clear the PostgreSQL setting with `Remove-Item Env:SITEFILE_POSTGRES_DSN`, then reopen the original SQLite library.
+Back up the PostgreSQL catalog and managed `files` directory together while writers are stopped. Back up linked originals separately. The retained SQLite file is a pre-migration snapshot. Changes made in PostgreSQL do not sync back to it. To revert before any production writes, stop writers and clear the PostgreSQL setting with `Remove-Item Env:FILEMAP_POSTGRES_DSN`, then reopen the original SQLite library.
 
 ## Test the adapter
 
-Use a separate disposable test database. Keep the production variable unset. Run `.\.venv\Scripts\python.exe -B -m unittest tests.test_postgres -v` after setting `SITEFILE_TEST_POSTGRES_DSN` in the test session. Each integration test creates a uniquely named test schema and removes that schema on completion. Without the test setting only offline checks run.
+Use a separate disposable test database. Keep the production variable unset. Run `.\.venv\Scripts\python.exe -B -m unittest tests.test_postgres -v` after setting `FILEMAP_TEST_POSTGRES_DSN` in the test session. Each integration test creates a uniquely named test schema and removes that schema on completion. Without the test setting only offline checks run.
 
-The adapter uses PostgreSQL GIN text indexes for word-prefix search. It serializes Sitefile writes per schema with a transaction-scoped advisory lock to preserve duplicate checks and indexing consistency. The current adapter opens a connection per transaction. Benchmark your actual database latency, file-share latency and scan settings before sizing production throughput.
+The adapter uses PostgreSQL GIN text indexes for word-prefix search. It serializes FileMap writes per schema with a transaction-scoped advisory lock to preserve duplicate checks and indexing consistency. The current adapter opens a connection per transaction. Benchmark your actual database latency, file-share latency and scan settings before sizing production throughput.

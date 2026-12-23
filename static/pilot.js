@@ -68,7 +68,7 @@ function pilotSetup() {
       <li><span class="tile">${icon("search")}</span><div><h3>Time local searches</h3>
         <p>Search the temporary catalog and save a report with counts and timings. Filenames and folder paths stay out of the report.</p></div></li>
     </ol>
-    <p class="pilotFootnote">Sitefile removes the temporary catalog after the test. The last five reports are available until you stop the server.</p>
+    <p class="pilotFootnote">FileMap removes the temporary catalog after the test. The last five reports are available until you stop the server.</p>
   </div>`;
 }
 
@@ -137,7 +137,7 @@ async function pilotPage(page) {
         ${reports.map((r,i)=>`<option value="${i}" ${selected===i?"selected":""}>${i?"Earlier":"Latest"} · ${r.mode==="sample"?"Simulated":"Folder"} · ${plural(r.first.scanned,"file")} · ${esc(new Date(r.finished_at).toLocaleTimeString())}</option>`).join("")}
         </select>`:""}
       ${pilotReport(report)}</section>
-      <small class="pilotRetention">Save a report to keep it. Sitefile holds up to five reports until the server stops.</small>`;
+      <small class="pilotRetention">Save a report to keep it. FileMap holds up to five reports until the server stops.</small>`;
     const recent=$("#recentPilots",results);
     if(recent)recent.onchange=()=>{
       selected=+recent.value;showReports();$("#recentPilots",results).focus();
@@ -206,7 +206,7 @@ async function pilotPage(page) {
       message();
       selection=null;
       fields.disabled=true;
-      path.textContent="Choose a folder on the computer running Sitefile…";
+      path.textContent="Choose a folder on the computer running FileMap…";
       try{
         const chosen=await request("pilot/choose",{});
         if(!chosen.cancelled)selection=chosen;

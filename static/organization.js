@@ -187,7 +187,7 @@ function relatedReport(data) {
     "These files share a name and project, property or folder, with different revision labels. Verify the current issue with the project team.":
     "Stored copies are compared by SHA-256. Linked files with the same filename and size are possible duplicates. Compare the originals before deciding.";
   return `<div class="healthCaption"><h2>${plural(data.total,"group")}</h2>
-    <p>${text} Sitefile keeps every record and original in place.</p></div>
+    <p>${text} FileMap keeps every record and original in place.</p></div>
     ${data.total?data.items.map(fileGroup).join("")+groupPager(data):
     `<div class="empty"><span class="tile">${icon("check")}</span><h2>No ${revision?"revision series":"duplicate groups"} found</h2>
     <p>Scan your sources to refresh file information.</p><a class="secondary" href="#sources">View sources</a></div>`}`;

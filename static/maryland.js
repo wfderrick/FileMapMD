@@ -27,7 +27,7 @@ function countyStatus(status) {
     }else{
       formDialog(status.total?"Refresh Calvert County":"Download Calvert County",
         "<p>Fetch public tax accounts, addresses, legal descriptions, land areas and coordinates for Calvert County from Maryland Open Data.</p>"+
-        "<p>Search stays local. Sitefile sends no company data. A successful refresh replaces only the public directory. Company properties and files stay unchanged.</p>",
+        "<p>Search stays local. FileMap sends no company data. A successful refresh replaces only the public directory. Company properties and files stay unchanged.</p>",
         status.total?"Start refresh":"Download directory",async ()=>{
           const result=await request("calvert/refresh",{});
           if(section==="calvert")countyStatus(result);

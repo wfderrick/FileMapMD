@@ -19,11 +19,11 @@ $Destination = (Get-Item -LiteralPath $Destination).FullName
 $PgBin = (Get-Item -LiteralPath $PgBin).FullName
 $common = @('--service-file', $ServiceFile, '--data-dir', $DataDir, '--destination', $Destination, '--pg-bin', $PgBin)
 & $Python -B $runner check @common
-if ($LASTEXITCODE -ne 0) { throw 'Sitefile server preflight failed. No tasks installed.' }
+if ($LASTEXITCODE -ne 0) { throw 'FileMap server preflight failed. No tasks installed.' }
 $jobs = [ordered]@{'Sitefile-Worker'='worker'; 'Sitefile-Backup'='backup'; 'Sitefile-Health'='health'}
 Write-Output "Startup worker, daily 02:00 backup and five-minute health probe under $Account"
 if (-not $Install) { Write-Output 'Preview only. Use -Install to register these tasks.'; return }
-if (-not $PSCmdlet.ShouldProcess($env:COMPUTERNAME, 'Register Sitefile scheduled tasks')) { return }
+if (-not $PSCmdlet.ShouldProcess($env:COMPUTERNAME, 'Register FileMap scheduled tasks')) { return }
 $existing = Get-ScheduledTask -TaskPath '\'
 foreach ($name in $jobs.Keys) {
     if ($existing.TaskName -contains $name) { throw "Existing task $name. Review it before installing." }

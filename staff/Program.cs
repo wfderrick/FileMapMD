@@ -5,22 +5,25 @@ using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
 using Sitefile;
 
+static string? Setting(IConfiguration config, string name) =>
+    config["FILEMAP_" + name] ?? config["SITEFILE_" + name];
+
 var builder = WebApplication.CreateBuilder(args);
 // App pool identities without a writable profile may use a protected key directory.
-if (builder.Configuration["SITEFILE_STAFF_KEYS"] is { Length: > 0 } keyDir)
+if (Setting(builder.Configuration, "STAFF_KEYS") is { Length: > 0 } keyDir)
     builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keyDir))
         .ProtectKeysWithDpapi();
 builder.Services.AddAuthentication(IISDefaults.AuthenticationScheme);
 builder.Services.AddAuthorization();
 var config = builder.Configuration;
-var group = config["SITEFILE_STAFF_GROUP"];
-var groups = new Groups(group ?? "", config["SITEFILE_ENGINEER_GROUP"], config["SITEFILE_ADMIN_GROUP"]);
+var group = Setting(config, "STAFF_GROUP");
+var groups = new Groups(group ?? "", Setting(config, "ENGINEER_GROUP"), Setting(config, "ADMIN_GROUP"));
 groups.Validate();
-var roots = (config["SITEFILE_STAFF_ROOTS"] ?? "").Split(';',
+var roots = (Setting(config, "STAFF_ROOTS") ?? "").Split(';',
     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 if (string.IsNullOrWhiteSpace(group) || roots.Length == 0 || !roots.All(Access.IsShare))
     throw new InvalidOperationException("Configure a Windows staff group and explicit UNC roots first.");
-var connection = config["SITEFILE_STAFF_DB"];
+var connection = Setting(config, "STAFF_DB");
 if (string.IsNullOrWhiteSpace(connection))
     throw new InvalidOperationException("Configure the restricted portal PostgreSQL connection.");
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));

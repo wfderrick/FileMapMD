@@ -10,14 +10,15 @@ import tempfile
 import time
 import uuid
 
+from filemap_env import setting
 from sitefile_postgres import PostgresLibrary
 
 
 def benchmark(rows, repeats):
     import psycopg
-    dsn = os.environ.get("SITEFILE_TEST_POSTGRES_DSN")
-    if not dsn or os.environ.get("SITEFILE_POSTGRES_DSN"):
-        raise SystemExit("Set only SITEFILE_TEST_POSTGRES_DSN for a disposable PostgreSQL instance.")
+    dsn = setting("TEST_POSTGRES_DSN")
+    if not dsn or setting("POSTGRES_DSN"):
+        raise SystemExit("Set only FILEMAP_TEST_POSTGRES_DSN for a disposable PostgreSQL instance.")
     schema = "sitefile_bench_" + uuid.uuid4().hex
     view = (Path(__file__).parent / "staff/search-view.sql").read_text(encoding="utf8")
     with tempfile.TemporaryDirectory() as tmp, psycopg.connect(dsn, autocommit=True) as conn:
