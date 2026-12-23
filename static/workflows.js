@@ -136,17 +136,19 @@ async function workflowsPage(page) {
   const key = ++sourceRequest;
   body.innerHTML = `<p class="scanCaption">Loading workflows…</p>`;
   try {
-    const [saved, watches, aliases, sources] = await Promise.all([
+    const [saved, watches, aliases, sources, ajeraPanel] = await Promise.all([
       fetchSavedSearches(),
       request("watchlists"),
       request("subdivision-aliases"),
       request("sources"),
+      typeof loadAjeraPanel === "function" ? loadAjeraPanel() : Promise.resolve(""),
     ]);
     if (key !== sourceRequest || !body.isConnected) return;
     const savedItems = Array.isArray(saved) ? saved : (saved.items || []);
     const totals = watches.total_alerts + " unread · " + watches.total_unresolved + " open issues";
     $("#backend").textContent = totals;
     body.innerHTML = `<div class="wfGrid">
+      ${ajeraPanel}
       <section class="sourceCard wfCard">
         <div class="wfHead"><h2>Watchlists</h2></div>
         <p class="wfSub">Mark seen clears document updates. Missing files, failed PDFs and pending matches stay open until resolved. Set a watched project's map status here.</p>
@@ -270,10 +272,47 @@ async function workflowsPage(page) {
            });
       } catch (err) { toast(err.message); }
     };
+    body.onchange = e => {
+      if (e.target.id === "ajeraFile") ajeraFile = e.target.files[0] || null;
+      if (e.target.dataset.ajeraField && ajeraPreview) {
+        ajeraPreview.mapping = currentAjeraMapping(body);
+        const mapped = ajeraPreview.fields.filter(field => ajeraPreview.mapping[field.id] != null);
+        ajeraPreview.sample = (ajeraPreview.preview_rows || []).map(row => {
+          const item = {};
+          for (const field of mapped) item[field.id] = row[ajeraPreview.mapping[field.id]] || "";
+          return item;
+        });
+        const preview = $(".ajeraPreview", body);
+        if (preview) {
+          const table = preview.querySelector(".ajeraTableWrap, .scanCaption + .notice, .ajeraMap + *");
+          const wrap = preview.querySelector(".ajeraTableWrap");
+          if (wrap) wrap.outerHTML = ajeraSampleTable(ajeraPreview);
+          else preview.insertAdjacentHTML("beforeend", ajeraSampleTable(ajeraPreview));
+        }
+      }
+    };
     body.onclick = async e => {
       const btn = e.target.closest("button");
       if (!btn) return;
       try {
+        if ("ajeraPreview" in btn.dataset) {
+          await previewAjeraSheet(body);
+          return workflowsPage(page);
+        }
+        if ("ajeraImport" in btn.dataset) {
+          if (!ajeraPreview) throw new Error("Preview the job sheet first.");
+          const result = await request("ajera/import", {token: ajeraPreview.token, mapping: currentAjeraMapping(body)});
+          ajeraPreview = null;
+          ajeraFile = null;
+          toast(`Imported ${result.jobs} jobs · ${result.auto_linked || 0} folders linked`);
+          if (typeof refreshSourceBadges === "function") refreshSourceBadges();
+          return workflowsPage(page);
+        }
+        if ("ajeraMatch" in btn.dataset) {
+          const result = await request("ajera/match", {});
+          toast(`Matched ${result.folders || 0} folders · ${result.inherited || 0} files inherited`);
+          return workflowsPage(page);
+        }
         if (btn.dataset.wfRun) return applySavedSearch(savedItems.find(s => s.id === Number(btn.dataset.wfRun)));
         if (btn.dataset.watchDetails) return showWatchFiles(btn.dataset.watchDetails);
         if (btn.dataset.watchAck) { await request(`watchlists/${btn.dataset.watchAck}/ack`, {}); return workflowsPage(page); }

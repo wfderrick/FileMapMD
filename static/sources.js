@@ -182,16 +182,47 @@ function openGroupAssignDialog(mode, groupKey, count) {
   search();
   inputEl.focus();
 }
+function openFolderAssignDialog(candidateId, folderPath, count) {
+  const dlg=modal("Assign folder",
+    `<div class="detail">
+      <p>Link every unassigned file in <b>${esc(folderPath)}</b> to one property. Billing addresses from Ajera are not used for this assignment.</p>
+      <div class="mapAssignBar"><input type="search" data-grp-q placeholder="Search properties…" maxlength="160"></div>
+      <div data-grp-list class="mapDocs"><p class="mapMuted">Type an address, subdivision, lot, or tax account…</p></div>
+    </div>`);
+  const inputEl=$("[data-grp-q]",dlg), list=$("[data-grp-list]",dlg);
+  let timer, seq=0;
+  async function search() {
+    const cur=++seq, q=inputEl.value.trim();
+    try {
+      const propsRes=await request("properties?limit=8&q="+encodeURIComponent(q));
+      if(cur!==seq||!dlg.open) return;
+      const props=propsRes.items||[];
+      if(!props.length){list.innerHTML='<p class="mapMuted">No matching properties.</p>';return;}
+      list.innerHTML=props.map((p,i)=>`<button type="button" class="mapDocRow" data-fp="${i}"><span class="mapDocBadge">PROP</span><span class="mapDocText"><strong>${esc(propLabel(p))}</strong><small>${esc(p.parcel_id||"Property #"+p.id)}</small></span>${icon("plus")}</button>`).join("");
+      $$("[data-fp]",list).forEach(b=>b.onclick=async()=>{
+        b.disabled=true;
+        try {
+          const res=await request("matches/folders",{id:candidateId,action:"accept",property_id:props[+b.dataset.fp].id});
+          dlg.close();toast(`Assigned ${res.count} files in this folder`);loadSources();
+        } catch(err){b.disabled=false;toast(err.message);}
+      });
+    } catch(err){if(cur===seq&&dlg.open)list.innerHTML=`<p class="error">${esc(err.message)}</p>`;}
+  }
+  inputEl.oninput=()=>{clearTimeout(timer);timer=setTimeout(search,170);};
+  search();
+  inputEl.focus();
+}
 
 async function refreshSourceBadges() {
   try {
-    const [status, queue, countyQueue] = await Promise.all([
+    const [status, queue, countyQueue, folderQueue] = await Promise.all([
       fetchSourcesCached(),
       request("matches?limit=1"),
-      request("matches/county?limit=1").catch(()=>({total:0}))
+      request("matches/county?limit=1").catch(()=>({total:0})),
+      request("matches/folders?limit=1").catch(()=>({total:0}))
     ]);
     if($("#sourceCount")) $("#sourceCount").textContent=status.items.length.toLocaleString();
-    if($("#matchCount")) $("#matchCount").textContent=(queue.total+(countyQueue.total||0)).toLocaleString();
+    if($("#matchCount")) $("#matchCount").textContent=(queue.total+(countyQueue.total||0)+(folderQueue.total||0)).toLocaleString();
   } catch { /* Tab badges are optional status, not a blocking error. */ }
 }
 
@@ -214,17 +245,17 @@ async function loadSources(force=false) {
   clearTimeout(sourceTimer);
   const key=++sourceRequest, review=location.hash==="#review", target=$("#sourceBody");
   try {
-    const [status, queue, countyQueue, matchSettings, groups] = await Promise.all([
-      fetchSourcesCached(force), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")), request("matches/county?limit="+(review?20:1)+"&page=1"+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]})), review?request("matches/settings").catch(()=>({})):Promise.resolve({}), review?request("matches/groups?limit=15&mode="+groupMode+(reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]})):Promise.resolve({total:0,items:[]})
+    const [status, queue, countyQueue, matchSettings, groups, folderQueue] = await Promise.all([
+      fetchSourcesCached(force), request("matches?limit="+(review?20:1)+"&page="+(review?reviewPage:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")), request("matches/county?limit="+(review?20:1)+"&page=1"+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]})), review?request("matches/settings").catch(()=>({})):Promise.resolve({}), review?request("matches/groups?limit=15&mode="+groupMode+(reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]})):Promise.resolve({total:0,items:[]}), request("matches/folders?limit="+(review?20:1)+(review&&reviewFilter.confidence?"&confidence="+encodeURIComponent(reviewFilter.confidence):"")+(review&&reviewFilter.source_id?"&source_id="+encodeURIComponent(reviewFilter.source_id):"")+(review&&reviewFilter.q.trim()?"&q="+encodeURIComponent(reviewFilter.q.trim()):"")).catch(()=>({total:0,items:[]}))
     ]);
     if(section!=="sources"||key!==sourceRequest||!target.isConnected)return;
     currentSources=status.items;
     if(review&&reviewPage>1&&!queue.items.length){reviewPage--;return loadSources();}
-    $("#matchCount").textContent=(queue.total+(countyQueue.total||0)).toLocaleString();
+    $("#matchCount").textContent=(queue.total+(countyQueue.total||0)+(folderQueue.total||0)).toLocaleString();
     $("#sourceCount").textContent=status.items.length.toLocaleString();
     $("#backend").textContent=(status.backend==="sqlite"?"SQLite":"PostgreSQL")+
       (status.embedded?" · Built-in worker":" · External worker mode");
-    const markup=review?renderReview(queue,countyQueue,matchSettings,groups):renderSources(status.items);
+    const markup=review?renderReview(queue,countyQueue,matchSettings,groups,folderQueue):renderSources(status.items);
     if(target.innerHTML!==markup) {
       const focused=document.activeElement;
       const root=focused.closest("[data-id]")?.dataset.id, cmd=focused.dataset.command;
@@ -236,16 +267,17 @@ async function loadSources(force=false) {
     if(key===sourceRequest) target.innerHTML='<div class="empty"><p>'+esc(e.message)+'</p><button data-refresh class="secondary">Retry</button></div>';
   }
 }
-function renderReview(queue, countyQueue={total:0,items:[]}, matchSettings={}, groups={total:0,items:[]}) {
+function renderReview(queue, countyQueue={total:0,items:[]}, matchSettings={}, groups={total:0,items:[]}, folderQueue={total:0,items:[]}) {
   const gTotal=groups.total||0;
+  const folderBlock=typeof folderReviewBlock==="function"?folderReviewBlock(folderQueue):"";
   const groupsBlock=`<div class="countyReviewBlock"><div class="groupHead"><h3>Assign unmatched by ${groupMode==="project"?"project":"folder"} (${gTotal.toLocaleString()})</h3><div class="groupSwitch"><button type="button" data-group-mode="folder" aria-pressed="${groupMode==="folder"}">Folders</button><button type="button" data-group-mode="project" aria-pressed="${groupMode==="project"}">Projects</button></div></div>${gTotal?`<div class="reviewRows">${groups.items.map(g=>{const label=demo?String(g.label).split(/[\\/]/).slice(-3).join(" / "):g.label;return `<article class="reviewRow" data-group-key="${esc(g.group_key)}" data-group-count="${g.count}"><div class="reviewFile"><div><strong>${esc(label)}</strong><small>${esc(g.sample_files.join(" · "))}</small></div></div><div><small>${plural(g.count,"unassigned file")}</small></div><span></span><div class="reviewTools"><button type="button" class="secondary" data-group-assign>Assign all…</button></div></article>`;}).join("")}</div>`:`<p class="scanCaption">No unassigned ${groupMode==="project"?"projects":"folders"} found.</p>`}</div>`;
   const cTotal=countyQueue.total||0;
-  if (!queue.total && !cTotal && !gTotal) return reviewFilterBar()+autoAssignPanel(matchSettings)+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2><p>Scan sources or county records to suggest property matches.</p><a class="secondary" href="#map">Open map</a></div>';
+  if (!queue.total && !cTotal && !gTotal && !(folderQueue.total||0)) return reviewFilterBar()+autoAssignPanel(matchSettings)+'<div class="empty"><span class="tile">'+icon("check")+'</span><h2>No pending matches</h2><p>Scan sources or county records to suggest property matches.</p><a class="secondary" href="#map">Open map</a></div>';
 
 
   return reviewFilterBar()+autoAssignPanel(matchSettings)+(queue.total?bulkControls()+'<div class="reviewRows">'+queue.items.map(reviewRow).join("")+'</div>':"")+
 
-    (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+'<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"")+(cTotal?`<div class="countyReviewBlock"><h3>County parcel suggestions (${cTotal.toLocaleString()})</h3>${countyBulkControls(cTotal)}<div class="reviewRows">${countyQueue.items.map(countyReviewRow).join("")}</div></div>`:"")+groupsBlock;
+    (queue.total>queue.limit?'<div class="buttons"><button class="secondary" data-review-page="-1" '+(reviewPage===1?"disabled":"")+'>Previous</button>'+'<span>Page '+reviewPage+'</span><button class="secondary" data-review-page="1" '+(reviewPage*queue.limit>=queue.total?"disabled":"")+'>Next</button></div>':"")+(cTotal?`<div class="countyReviewBlock"><h3>County parcel suggestions (${cTotal.toLocaleString()})</h3>${countyBulkControls(cTotal)}<div class="reviewRows">${countyQueue.items.map(countyReviewRow).join("")}</div></div>`:"")+folderBlock+groupsBlock;
 }
 function renderSources(items) {
   if(!items.length)return '<div class="empty"><span class="tile">'+icon("server")+'</span><h2>Connect a project folder</h2>'+
@@ -368,6 +400,19 @@ async function sourcesPage() {
         toast(data.countyDecision==="accept"?"Assigned (property ready)":"Suggestion dismissed");
       } catch(err){toast(err.message);}
       return loadSources();
+    }
+    if(data.folderDecision){
+      const row=btn.closest("[data-folder-id]");
+      $$("button",row).forEach(b=>b.disabled=true);
+      try {
+        const res=await request("matches/folders",{id:Number(row.dataset.folderId),action:data.folderDecision});
+        toast(data.folderDecision==="accept"?`Assigned ${res.count} files in this folder`:"Folder suggestion dismissed");
+      } catch(err){toast(err.message);}
+      return loadSources();
+    }
+    if("folderAssign" in data){
+      const row=btn.closest("[data-folder-id]");
+      return openFolderAssignDialog(Number(row.dataset.folderId), row.dataset.folderPath, Number(row.dataset.folderCount));
     }
     if(data.decision){
       const row=btn.closest("[data-document]");

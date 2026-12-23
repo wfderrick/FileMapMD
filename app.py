@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+import ajera
 import folder_import
 import matching
 import maryland
@@ -55,6 +56,8 @@ ASSETS = {
     "/map.css": ("map.css", "text/css; charset=utf-8"),
     "/workflows.js": ("workflows.js", "text/javascript; charset=utf-8"),
     "/workflows.css": ("workflows.css", "text/css; charset=utf-8"),
+    "/ajera.js": ("ajera.js", "text/javascript; charset=utf-8"),
+    "/ajera.css": ("ajera.css", "text/css; charset=utf-8"),
     "/pdf.js": ("pdf.js", "text/javascript; charset=utf-8"),
     "/pdf.css": ("pdf.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -447,6 +450,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json(matching.get_settings(db))
         elif path == "/api/matches/groups":
             self.json(matching.unassigned_groups(db, params))
+        elif path == "/api/matches/folders":
+            self.json(ajera.folder_queue(db, params))
+        elif path == "/api/ajera":
+            self.json(ajera.status(db))
+        elif path == "/api/ajera/jobs":
+            self.json(ajera.list_jobs(db, params))
         elif path == "/api/matches/county":
             self.json(matching.county_queue(db, params))
         elif path == "/api/matches":
@@ -505,6 +514,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 doc = db.add_document(self.rfile, length, filename, meta)
             self.json(doc, 201)
+            return
+        if path == "/api/ajera/preview":
+            if length > ajera.MAX_BYTES:
+                raise AppError("Job sheets must be 8 MB or smaller.", 413)
+            filename = unquote(self.headers.get("X-Filename", ""), errors="strict")
+            meta = parse_json(unquote(self.headers.get("X-Metadata", "{}"), errors="strict"))
+            self.json(ajera.preview_upload(db, self.rfile.read(length), filename, meta))
             return
         if length > 65536:
             raise AppError("Metadata is too large.", 413)
@@ -638,6 +654,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(worker.command(int(match[1]), match[2]))
         elif path == "/api/matches/settings":
             self.json(matching.save_settings(db, meta))
+        elif path == "/api/ajera/import":
+            self.json(ajera.import_preview(db, meta))
+        elif path == "/api/ajera/match":
+            self.json(ajera.match_folders(db))
+        elif path == "/api/matches/folders":
+            self.json(ajera.decide_folder(db, meta))
         elif path == "/api/matches/groups/assign":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json(matching.assign_group(

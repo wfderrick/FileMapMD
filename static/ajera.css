@@ -1,0 +1,15 @@
+.ajeraCard {margin:0 0 8px}
+.ajeraUpload,.ajeraMapRow {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ajeraUpload input[type=file] {flex:1;min-width:200px;font-size:13px}
+.ajeraPreview {display:flex;flex-direction:column;gap:10px}
+.ajeraMap {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}
+.ajeraMapRow {justify-content:space-between}
+.ajeraMapRow span {font-size:12px;color:var(--quiet);flex:1}
+.ajeraMapRow select {min-width:160px;height:32px;border:1px solid var(--line);border-radius:6px;padding:0 8px;background:white;font-size:13px}
+.ajeraTableWrap {overflow:auto;border:1px solid var(--line);border-radius:8px}
+.ajeraTable {width:max-content;min-width:100%;border-collapse:collapse;font-size:13px}
+.ajeraTable th,.ajeraTable td {padding:7px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap;vertical-align:top;min-width:110px}
+.ajeraTable th {background:var(--page);font-weight:510;color:var(--quiet);font-size:11px;text-transform:uppercase;letter-spacing:.02em}
+.folderReviewRow {grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) minmax(118px,auto) auto}
+.folderReviewRow .tag {white-space:nowrap;justify-self:start}
+@media(max-width:900px){.ajeraMap{grid-template-columns:1fr}}

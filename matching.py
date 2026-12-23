@@ -911,6 +911,10 @@ def unassigned_groups(db, params):
             ORDER BY d.id DESC
             LIMIT 5000
         """).fetchall()
+        pending_folders = set()
+        for row in conn.execute("SELECT folder_path FROM folder_match_candidates WHERE decision='pending'"):
+            pending_folders.add(row[0].replace("/", "\\").lower())
+            pending_folders.add(row[0].replace("\\", "/").lower())
     groups = {}
     for row in rows:
         if mode == "project":
@@ -922,6 +926,8 @@ def unassigned_groups(db, params):
         else:
             key = _parent_folder(row["location"])
             if not key:
+                continue
+            if key.replace("/", "\\").lower() in pending_folders or key.replace("\\", "/").lower() in pending_folders:
                 continue
             norm_key = key.lower()
             label = key

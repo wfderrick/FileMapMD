@@ -206,7 +206,8 @@ def full_schema():
     import workflows
     import prior_work
     import property_coordinates
-    return SCHEMA + indexer.SCHEMA + matching.SCHEMA + organization.SCHEMA + health.SCHEMA + pdf_index.SCHEMA + cad_tools.SCHEMA + workflows.SCHEMA + property_coordinates.SCHEMA + prior_work.SCHEMA
+    import ajera
+    return SCHEMA + indexer.SCHEMA + matching.SCHEMA + organization.SCHEMA + health.SCHEMA + pdf_index.SCHEMA + cad_tools.SCHEMA + workflows.SCHEMA + property_coordinates.SCHEMA + prior_work.SCHEMA + ajera.SCHEMA
 
 
 def open_library(data_dir):
