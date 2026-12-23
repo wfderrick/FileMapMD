@@ -39,6 +39,13 @@
 .mapStage {position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--raised);height:100%;min-height:0;max-height:100%;box-shadow:none}
 .mapCanvas {width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .mapCanvas.grabbing {cursor:grabbing}
+.mapLibreHost {position:absolute;inset:0;width:100%;height:100%}
+.mapLibreHost .maplibregl-canvas {outline:none}
+.mapLibreHost .maplibregl-ctrl-attrib,.mapLibreHost .maplibregl-ctrl-logo {display:none!important}
+.mapCompass {position:absolute;right:14px;top:16px;width:32px;height:32px;border-radius:50%;background:rgba(18,20,23,.92);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;z-index:3}
+.mapCompass b {color:#EAAA00;font-size:8px;line-height:1;margin-top:1px}
+.mapCompass i {display:block;width:0;height:0;border-left:4.2px solid transparent;border-right:4.2px solid transparent;border-bottom:11px solid #EAAA00}
+.mapScale {z-index:3}
 .mapTip {position:absolute;pointer-events:none;background:rgba(22,47,49,.95);color:white;border-radius:9px;padding:8px 11px;max-width:240px;box-shadow:0 6px 18px #102a3030;z-index:5}
 .mapLayers {position:absolute;left:14px;top:14px;display:flex;align-items:center;gap:8px;z-index:4}
 .mapLayerSwitch {display:flex;background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:none}
