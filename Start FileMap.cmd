@@ -1,6 +1,3 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-title FileMap - Local document library
-python -B app.py --open
-if errorlevel 1 pause
+rem Compatibility launcher. FileMapMD was previously named FileMap.
+call "%~dp0Start FileMapMD.cmd"

@@ -2,8 +2,12 @@
 #countyStatus,.countyCompany {display:flex;align-items:center;justify-content:space-between;gap:18px}
 #countyStatus {margin:18px 0 20px;color:var(--ink)}
 #countyStatus p {font-size:14px;color:var(--quiet);margin-top:4px}
-#countyStatus [role=alert] {color:#954118}
-.countyTable {overflow:hidden;border:1px solid var(--line);background:white;border-radius:8px;box-shadow:none}
+#countyStatus [role=alert] {color:#F0B4B0}
+.countyPick {display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;color:var(--quiet)}
+.countyPick select {min-height:32px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink);padding:0 8px}
+.countySaved {font-size:12px;color:var(--quiet)}
+#countyStatus {align-items:flex-start}
+.countyTable {overflow:hidden;border:1px solid var(--line);background:var(--surface);border-radius:8px;box-shadow:none}
 .countyHead,.countyRow {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(106px,.65fr) minmax(0,1.6fr) minmax(87px,.56fr) minmax(130px,.86fr) 17px;gap:14px;align-items:center;padding:15px 20px;text-align:left;width:100%}
 .countyHead {font-size:11px;text-transform:uppercase;letter-spacing:.02em;color:var(--quiet);background:var(--page);font-weight:510}
 .countyRow {border-top:1px solid var(--rule);font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}

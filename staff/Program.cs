@@ -6,7 +6,7 @@ using Npgsql;
 using Sitefile;
 
 static string? Setting(IConfiguration config, string name) =>
-    config["FILEMAP_" + name] ?? config["SITEFILE_" + name];
+    config["FILEMAPMD_" + name] ?? config["FILEMAP_" + name] ?? config["SITEFILE_" + name];
 
 var builder = WebApplication.CreateBuilder(args);
 // App pool identities without a writable profile may use a protected key directory.

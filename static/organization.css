@@ -3,9 +3,9 @@
 .recognition summary,.detected summary,.propertyHub summary {cursor:pointer;font-weight:510;color:var(--ink)}
 .recognition p,.recognition label,.recognition input {overflow-wrap:anywhere}
 .recognition p,.recognition label,.ruleCheck button {margin-top:12px}
-.recognition small {line-height:1.5;color:#546c70}
+.recognition small {line-height:1.5;color:var(--quiet)}
 .ruleCheck {margin-top:16px;border-top:1px solid var(--line)}
-.ruleCheck [data-rule-result] {font-size:13px;color:var(--dark)}
+.ruleCheck [data-rule-result] {font-size:13px;color:var(--ink)}
 .detected {margin-top:15px}
 .detected dl {margin-top:14px}
 .bulkTools,.bulkTools label,.reviewFile,.healthNav,.groupFile,.groupHeader,.coverageChecks span {display:flex;align-items:center;gap:12px}
@@ -25,29 +25,29 @@
 .propertyOverview dl {gap:10px 28px}
 #propertyStats {display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 14px;background:var(--page);border:1px solid var(--line);border-radius:8px}
 #propertyStats:empty {display:none}
-#propertyStats strong,.coverageRates strong,.coverageChecks strong {font-size:22px;color:var(--dark);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+#propertyStats strong,.coverageRates strong,.coverageChecks strong {font-size:22px;color:var(--ink);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 #propertyStats small {margin:0}
 .propertyHub details {border-top:1px solid var(--rule);padding-top:13px;font-size:14px}
 .propertyHub details[open] summary {margin-bottom:8px}
 #historyBody p {margin:12px 0;color:var(--quiet)}
 .timeline {padding:0;margin:0;list-style:none}
 .timeline li {display:grid;grid-template-columns:175px 1fr auto;gap:14px;align-items:center;border-top:1px solid var(--rule);padding:12px 0}
-.timeline time {font-size:13px;color:#506366}
+.timeline time {font-size:13px;color:var(--quiet)}
 .timeline button,.groupFile button {text-align:left;overflow-wrap:anywhere}
 .timeline li>div,.groupFile>div,.groupHeader>div {min-width:0;overflow-wrap:anywhere}
 .groupPager {margin:16px 0;font-size:14px;color:var(--text)}
 /* Health */
-.healthNav {margin:12px 0 14px;gap:3px;background:#ececef;border-radius:6px;padding:3px;width:fit-content}
+.healthNav {margin:12px 0 14px;gap:3px;background:var(--raised);border-radius:6px;padding:3px;width:fit-content}
 .healthNav a {padding:6px 12px;border-radius:5px;font-size:13px;color:var(--quiet);font-weight:510}
-.healthNav a[aria-current] {background:white;color:var(--ink);box-shadow:none}
-.healthNav a:hover {color:var(--ink);background:white}
+.healthNav a[aria-current] {background:var(--surface);color:var(--ink);box-shadow:none}
+.healthNav a:hover {color:var(--ink);background:var(--surface)}
 #healthResults {padding-bottom:22px}
-.coverageBox,.coverageTable,.fileGroup {background:white;border:1px solid var(--line);border-radius:8px;box-shadow:none}
+.coverageBox,.coverageTable,.fileGroup {background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:none}
 .coverageRates,.coverageChecks {display:grid;grid-template-columns:1fr 1fr}
 .coverageRates>div {min-width:0;padding:22px 26px}
 .coverageRates>div+div,.coverageChecks>a+a {border-left:1px solid var(--rule)}
-.coverageRates progress {display:block;width:100%;accent-color:var(--ink);margin:10px 0 8px;height:8px;border:0;background:#ececef;border-radius:8px;overflow:hidden}
-.coverageRates progress::-webkit-progress-bar {background:#ececef}
+.coverageRates progress {display:block;width:100%;accent-color:var(--ink);margin:10px 0 8px;height:8px;border:0;background:var(--raised);border-radius:8px;overflow:hidden}
+.coverageRates progress::-webkit-progress-bar {background:var(--raised)}
 .coverageRates progress::-webkit-progress-value {background:var(--ink)}
 .coverageRates>div+div progress::-webkit-progress-value {background:#4986ac}
 .coverageChecks {grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule)}
@@ -61,7 +61,7 @@
 .coverageTable table {min-width:830px;table-layout:auto;font-variant-numeric:tabular-nums}
 .coverageTable th,.coverageTable td {display:table-cell;width:auto;text-align:right;padding:14px 16px}
 .coverageTable th:first-child,.coverageTable td:first-child {text-align:left;min-width:170px;white-space:normal}
-.coverageTable tbody th {text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;background:white;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+.coverageTable tbody th {text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;background:var(--surface);border-top:1px solid var(--rule);overflow-wrap:anywhere}
 .coverageTable .text {text-align:left}
 .fileGroup {margin:14px 0;padding:0 22px 6px}
 .groupHeader {justify-content:space-between;padding:17px 0}

@@ -21,3 +21,6 @@ Thumbs.db
 .vs/
 *.log
 /.pdf-venv/
+/node_modules/
+/package.json
+/package-lock.json

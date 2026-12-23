@@ -1,4 +1,4 @@
-"""Preview one Calvert County account, then optionally create a FileMap property."""
+"""Preview one Calvert County account, then optionally create a FileMapMD property."""
 import argparse
 import json
 from pathlib import Path
@@ -62,7 +62,7 @@ def fetch(account):
         "$limit": 2,
     })
     try:
-        request = Request(URL + "?" + query, headers={"User-Agent": "FileMap/0.2",
+        request = Request(URL + "?" + query, headers={"User-Agent": "FileMapMD/0.2",
                                                      "Accept": "application/json"})
         with open_portal(request) as response:
             rows = json.loads(response.read(65536))

@@ -1,4 +1,4 @@
-"""Local Calvert reference directory. Refreshes never edit the company catalog."""
+"""Local Maryland county reference directories. Refreshes never edit the company catalog."""
 import argparse
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
@@ -69,33 +69,68 @@ GIS_SOURCES = {
          "Local", "Loc_Nm,Category", 5000),
     ),
 }
+
+
+def _county(slug, code, jurscode, plats_cid, fips, name, short, bounds):
+    return {
+        "code": code, "jurscode": jurscode, "plats_cid": plats_cid, "fips": fips,
+        "name": name, "short": short, "file": f"{slug}-directory.sqlite3", "bounds": bounds,
+    }
+
+
+# All 23 Maryland counties plus Baltimore City. SDAT codes, MD iMAP JURSCODE values,
+# Census FIPS county codes, and WGS84 envelopes from MD iMAP physical boundaries.
 COUNTIES = {
-    "calvert": {
-        "code": "05", "jurscode": "CALV", "plats_cid": "CA", "name": "Calvert County", "short": "Calvert",
-        "file": "calvert-directory.sqlite3",
-        "bounds": {"minLat": 38.316, "maxLat": 38.769, "minLon": -76.695, "maxLon": -76.381},
-    },
-    "anne-arundel": {
-        "code": "02", "jurscode": "ANNE", "plats_cid": "AA", "name": "Anne Arundel County", "short": "Anne Arundel",
-        "file": "anne-arundel-directory.sqlite3",
-        "bounds": {"minLat": 38.710, "maxLat": 39.240, "minLon": -76.840, "maxLon": -76.400},
-    },
-    "prince-georges": {
-        "code": "17", "jurscode": "PRIN", "plats_cid": "PG", "name": "Prince George's County", "short": "Prince George's",
-        "file": "prince-georges-directory.sqlite3",
-        "bounds": {"minLat": 38.530, "maxLat": 39.130, "minLon": -77.120, "maxLon": -76.670},
-    },
-    "charles": {
-        "code": "09", "jurscode": "CHAR", "plats_cid": "CH", "name": "Charles County", "short": "Charles",
-        "file": "charles-directory.sqlite3",
-        "bounds": {"minLat": 38.280, "maxLat": 38.720, "minLon": -77.280, "maxLon": -76.720},
-    },
-    "st-marys": {
-        "code": "19", "jurscode": "STMA", "plats_cid": "SM", "name": "St. Mary's County", "short": "St. Mary's",
-        "file": "st-marys-directory.sqlite3",
-        "bounds": {"minLat": 38.030, "maxLat": 38.520, "minLon": -76.950, "maxLon": -76.320},
-    },
+    "allegany": _county("allegany", "01", "ALLE", "AL", "001", "Allegany County", "Allegany",
+                        {"minLat": 39.431, "maxLat": 39.733, "minLon": -79.077, "maxLon": -78.305}),
+    "anne-arundel": _county("anne-arundel", "02", "ANNE", "AA", "003", "Anne Arundel County", "Anne Arundel",
+                            {"minLat": 38.710, "maxLat": 39.240, "minLon": -76.840, "maxLon": -76.400}),
+    "baltimore-county": _county("baltimore-county", "03", "BACO", "BA", "005", "Baltimore County", "Baltimore County",
+                                {"minLat": 39.192, "maxLat": 39.731, "minLon": -76.901, "maxLon": -76.320}),
+    "baltimore-city": _county("baltimore-city", "04", "BACI", "BC", "510", "Baltimore City", "Baltimore City",
+                              {"minLat": 39.187, "maxLat": 39.382, "minLon": -76.721, "maxLon": -76.520}),
+    "calvert": _county("calvert", "05", "CALV", "CA", "009", "Calvert County", "Calvert",
+                       {"minLat": 38.316, "maxLat": 38.769, "minLon": -76.695, "maxLon": -76.381}),
+    "caroline": _county("caroline", "06", "CARO", "CO", "011", "Caroline County", "Caroline",
+                        {"minLat": 38.625, "maxLat": 39.152, "minLon": -76.023, "maxLon": -75.697}),
+    "carroll": _county("carroll", "07", "CARR", "CR", "013", "Carroll County", "Carroll",
+                       {"minLat": 39.345, "maxLat": 39.731, "minLon": -77.322, "maxLon": -76.779}),
+    "cecil": _county("cecil", "08", "CECI", "CE", "015", "Cecil County", "Cecil",
+                     {"minLat": 39.361, "maxLat": 39.732, "minLon": -76.243, "maxLon": -75.757}),
+    "charles": _county("charles", "09", "CHAR", "CH", "017", "Charles County", "Charles",
+                       {"minLat": 38.280, "maxLat": 38.720, "minLon": -77.280, "maxLon": -76.720}),
+    "dorchester": _county("dorchester", "10", "DORC", "DO", "019", "Dorchester County", "Dorchester",
+                          {"minLat": 38.138, "maxLat": 38.708, "minLon": -76.343, "maxLon": -75.692}),
+    "frederick": _county("frederick", "11", "FRED", "FR", "021", "Frederick County", "Frederick",
+                         {"minLat": 39.213, "maxLat": 39.730, "minLon": -77.687, "maxLon": -77.097}),
+    "garrett": _county("garrett", "12", "GARR", "GA", "023", "Garrett County", "Garrett",
+                       {"minLat": 39.196, "maxLat": 39.733, "minLon": -79.497, "maxLon": -78.918}),
+    "harford": _county("harford", "13", "HARF", "HA", "025", "Harford County", "Harford",
+                       {"minLat": 39.292, "maxLat": 39.731, "minLon": -76.579, "maxLon": -76.050}),
+    "howard": _county("howard", "14", "HOWA", "HO", "027", "Howard County", "Howard",
+                      {"minLat": 39.093, "maxLat": 39.374, "minLon": -77.195, "maxLon": -76.686}),
+    "kent": _county("kent", "15", "KENT", "KE", "029", "Kent County", "Kent",
+                    {"minLat": 38.998, "maxLat": 39.388, "minLon": -76.288, "maxLon": -75.746}),
+    "montgomery": _county("montgomery", "16", "MONT", "MO", "031", "Montgomery County", "Montgomery",
+                          {"minLat": 38.926, "maxLat": 39.364, "minLon": -77.527, "maxLon": -76.878}),
+    "prince-georges": _county("prince-georges", "17", "PRIN", "PG", "033", "Prince George's County", "Prince George's",
+                              {"minLat": 38.530, "maxLat": 39.130, "minLon": -77.120, "maxLon": -76.670}),
+    "queen-annes": _county("queen-annes", "18", "QUEE", "QA", "035", "Queen Anne's County", "Queen Anne's",
+                           {"minLat": 38.829, "maxLat": 39.271, "minLon": -76.385, "maxLon": -75.738}),
+    "st-marys": _county("st-marys", "19", "STMA", "SM", "037", "St. Mary's County", "St. Mary's",
+                        {"minLat": 38.030, "maxLat": 38.520, "minLon": -76.950, "maxLon": -76.320}),
+    "somerset": _county("somerset", "20", "SOME", "SO", "039", "Somerset County", "Somerset",
+                        {"minLat": 37.914, "maxLat": 38.304, "minLon": -76.067, "maxLon": -75.531}),
+    "talbot": _county("talbot", "21", "TALB", "TA", "041", "Talbot County", "Talbot",
+                      {"minLat": 38.563, "maxLat": 38.954, "minLon": -76.353, "maxLon": -75.886}),
+    "washington": _county("washington", "22", "WASH", "WA", "043", "Washington County", "Washington",
+                          {"minLat": 39.314, "maxLat": 39.732, "minLon": -78.373, "maxLon": -77.459}),
+    "wicomico": _county("wicomico", "23", "WICO", "WI", "045", "Wicomico County", "Wicomico",
+                        {"minLat": 38.217, "maxLat": 38.571, "minLon": -75.931, "maxLon": -75.297}),
+    "worcester": _county("worcester", "24", "WORC", "WO", "047", "Worcester County", "Worcester",
+                         {"minLat": 37.985, "maxLat": 38.462, "minLon": -75.670, "maxLon": -75.039}),
 }
+MARYLAND_JURISDICTIONS = tuple(COUNTIES)
 COUNTY_BY_CODE = {info["code"]: (slug, info) for slug, info in COUNTIES.items()}
 COUNTY_NAMES = {slug: info["name"] for slug, info in COUNTIES.items()}
 COUNTY = KEYS[0] + "='05'"
@@ -168,10 +203,9 @@ def parse_legal_details(record):
 
 
 def format_county_account(code: str, district: str, number: str) -> str:
-    """Format an SDAT account key cleanly across Calvert/Charles/St. Mary's and AA/PG."""
+    """Format an SDAT account key as district-account for any Maryland jurisdiction."""
     if code in ("05", "09", "19") and len(district) == 2 and re.fullmatch(r"\d{6}", number):
         return f"{district}-{number}"
-    # Anne Arundel (02) and Prince George's (17) have longer account numbers.
     return f"{district}-{number}" if district and number else (district + number)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS info (total INTEGER, refreshed TEXT, source_stamp INTEGER);
@@ -321,7 +355,7 @@ def ensure_spatial_index(path) -> bool:
 
 
 def _read_url(url, *, limit=16 * 1024**2, timeout=90, label="Maryland Open Data"):
-    req = Request(url, headers={"User-Agent": "FileMap/1.0 (local civil engineering catalog)", "Accept": "application/json"})
+    req = Request(url, headers={"User-Agent": "FileMapMD/1.0 (local civil engineering catalog)", "Accept": "application/json"})
     last_error = ""
     for attempt in range(5):
         try:
@@ -364,7 +398,7 @@ def _source(county_code="05"):
         stamp = int(metadata["rowsUpdatedAt"])
         total = int(counts[0]["total"])
         names = {c["fieldName"] for c in metadata["columns"]}
-        if not 0 < total <= 600000 or not stamp or not set(FIELDS).issubset(names):
+        if not 0 < total <= 800000 or not stamp or not set(FIELDS).issubset(names):
             raise ValueError
     except (KeyError, IndexError, TypeError, ValueError):
         raise AppError("The Maryland dataset structure or account count could not be verified.") from None
@@ -829,22 +863,45 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
     return {"total": len(rows), "refreshed": stamp}
 
 
-_COUNTY_MATCHERS = {
-    "calvert": ("calvert", "calvert county"),
-    "anne-arundel": ("anne arundel", "anne arundel county"),
+_COUNTY_ALIAS_EXTRAS = {
+    "anne-arundel": ("anne arundel", "aa", "aa county"),
+    "baltimore-county": ("baltimore", "baltimore county", "baco"),
+    "baltimore-city": ("baltimore city", "baltimore city county", "baci", "city of baltimore"),
     "prince-georges": ("prince george's", "prince georges", "prince george's county", "prince georges county", "pg", "pg county"),
-    "charles": ("charles", "charles county"),
-    "st-marys": ("st. mary's", "st mary's", "st marys", "saint mary's", "saint marys", "st. mary's county", "st marys county", "saint mary's county"),
+    "queen-annes": ("queen anne's", "queen annes", "queen anne", "queen anne's county", "queen annes county"),
+    "st-marys": ("st. mary's", "st mary's", "st marys", "saint mary's", "saint marys",
+                 "st. mary's county", "st marys county", "saint mary's county"),
 }
 
 
+def _county_matchers():
+    matchers = {}
+    for slug, info in COUNTIES.items():
+        names = {
+            slug.replace("-", " "),
+            info["short"].lower(),
+            info["name"].lower(),
+            info["jurscode"].lower(),
+        }
+        names.update(_COUNTY_ALIAS_EXTRAS.get(slug, ()))
+        matchers[slug] = tuple(sorted(n for n in names if n))
+    return matchers
+
+
+_COUNTY_MATCHERS = _county_matchers()
+
+
 def county_slug_for_property(prop) -> str:
-    """Return the Maryland county slug for a company property, or '' if outside the 5 supported counties."""
+    """Return the Maryland jurisdiction slug for a company property, or '' if unmatched."""
     state = (prop["state"] or "").strip().lower()
     if state not in ("md", "maryland", ""):
         return ""
     county = (prop["county"] or "").strip().lower()
+    if county in _COUNTY_MATCHERS["baltimore-city"]:
+        return "baltimore-city"
     for slug, names in _COUNTY_MATCHERS.items():
+        if slug == "baltimore-city":
+            continue
         if county in names:
             return slug
     return ""
@@ -871,17 +928,17 @@ def normalize_county_account(county_slug: str, value: str) -> str:
         if len(compact) == 8:
             return f"{compact[:2]}-{compact[2:]}"
         return ""
-    # Anne Arundel (02) and Prince George's (17) have longer district+account IDs.
+    # Remaining Maryland jurisdictions use a 2-digit district plus a variable-length account.
     raw_value = (value or "").strip()
     if "-" in raw_value:
         parts = [re.sub(r"\D", "", p) for p in raw_value.split("-") if p.strip()]
         if len(parts) == 3 and parts[0] == code and len(parts[1]) == 2:
             return f"{parts[1]}-{parts[2]}"
-        if len(parts) == 2 and len(parts[0]) == 2 and len(parts[1]) >= 5:
+        if len(parts) == 2 and len(parts[0]) == 2 and len(parts[1]) >= 4:
             return f"{parts[0]}-{parts[1]}"
-    if compact.startswith(code) and len(compact) >= 10:
+    if compact.startswith(code) and len(compact) >= 8:
         compact = compact[2:]
-    if len(compact) >= 8:
+    if len(compact) >= 6:
         return f"{compact[:2]}-{compact[2:]}"
     return ""
 
@@ -980,7 +1037,12 @@ class Directory:
                         except ValueError:
                             snapshot["gis_counts"] = {}
         with self.lock:
-            return {**snapshot, **self.job}
+            meta = COUNTIES[self.county_slug]
+            return {
+                **snapshot, **self.job,
+                "slug": self.county_slug, "name": meta["name"], "short": meta["short"],
+                "code": meta["code"], "plats_cid": meta["plats_cid"], "fips": meta["fips"],
+            }
 
     def start(self):
         if self.demo:
@@ -1102,8 +1164,11 @@ class Directory:
                 args.append(terms)
                 order = "rank," + order
             if params.get("account"):
+                pan = normalize_county_account(self.county_slug, params["account"])
+                if not pan:
+                    raise AppError(f"Choose a valid {self.county_name} tax account.")
                 clauses.append("a.account=?")
-                args.append(account_id(params["account"]))
+                args.append(pan)
             result = paged(conn, params, "a.record", source, clauses, args, order)
         records = [json.loads(row["record"]) for row in result["items"]]
         if records:
@@ -1263,6 +1328,8 @@ class CountyHub:
                 "short": info["short"],
                 "code": info["code"],
                 "jurscode": info["jurscode"],
+                "fips": info["fips"],
+                "plats_cid": info["plats_cid"],
                 "bounds": info["bounds"],
                 "downloaded": st["total"] > 0,
                 **st,

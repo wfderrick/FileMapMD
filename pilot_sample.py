@@ -1,4 +1,4 @@
-"""Deterministic, empty files for FileMap's local metadata indexing pilot."""
+"""Deterministic, empty files for FileMapMD's local metadata indexing pilot."""
 
 import os
 from pathlib import Path

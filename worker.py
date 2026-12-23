@@ -1,4 +1,4 @@
-"""Manage approved roots and run FileMap without a browser or desktop session."""
+"""Manage approved roots and run FileMapMD without a browser or desktop session."""
 import argparse
 import json
 import logging
@@ -65,7 +65,7 @@ def main():
             monitor = Monitor(worker)
         worker.start()
         pdf.start()
-        print("FileMap indexer running. Press Ctrl+C to stop.", flush=True)
+        print("FileMapMD indexer running. Press Ctrl+C to stop.", flush=True)
         try:
             next_report = 0
             while not done.is_set():

@@ -605,14 +605,14 @@ function mapScaleBar(st, ctx, w, h) {
   const boxW = px + textW + 26;
   const boxH = 26;
   const bx = 14, by = h - 14 - boxH;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-  ctx.strokeStyle = "#d5e1e1";
+  ctx.fillStyle = "rgba(18, 20, 23, 0.92)";
+  ctx.strokeStyle = "#2A2E36";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.roundRect(bx, by, boxW, boxH, 7);
   ctx.fill();
   ctx.stroke();
-  ctx.strokeStyle = "#163e38";
+  ctx.strokeStyle = "#EAAA00";
   ctx.lineWidth = 1.6;
   const lineY = by + 16;
   ctx.beginPath();
@@ -621,7 +621,7 @@ function mapScaleBar(st, ctx, w, h) {
   ctx.lineTo(bx + 9 + px, lineY);
   ctx.lineTo(bx + 9 + px, lineY - 4);
   ctx.stroke();
-  ctx.fillStyle = "#162f31";
+  ctx.fillStyle = "#F5F6F8";
   ctx.textBaseline = "middle";
   ctx.fillText(label, bx + 16 + px, by + boxH / 2 + 0.5);
   ctx.restore();
@@ -631,9 +631,9 @@ function mapDrawLabel(ctx, text, x, y, onDark) {
   ctx.font = "600 11.5px Segoe UI, system-ui, sans-serif";
   ctx.lineWidth = 3;
   ctx.lineJoin = "round";
-  ctx.strokeStyle = onDark ? "rgba(16, 30, 32, 0.85)" : "rgba(255, 255, 255, 0.92)";
+  ctx.strokeStyle = onDark ? "rgba(11, 12, 14, 0.88)" : "rgba(255, 255, 255, 0.92)";
   ctx.strokeText(text, x, y);
-  ctx.fillStyle = onDark ? "#ffffff" : "#162f31";
+  ctx.fillStyle = onDark ? "#F5F6F8" : "#162f31";
   ctx.fillText(text, x, y);
 }
 
@@ -721,7 +721,7 @@ function mapDraw(st) {
   const isRoad = st.basemap === "road";
 
   // Backdrop
-  ctx.fillStyle = isSat ? "#1c2e33" : "#eef4f4";
+  ctx.fillStyle = isSat ? "#1c2e33" : "#121417";
   ctx.fillRect(0, 0, w, h);
 
   const bounds = mapViewBounds(st);
@@ -730,7 +730,7 @@ function mapDraw(st) {
   if (st.basemap === "plain") {
     const span = Math.max(bounds.maxLat - bounds.minLat, 0.0005);
     const step = span > 0.3 ? 0.1 : span > 0.12 ? 0.05 : span > 0.04 ? 0.01 : span > 0.015 ? 0.005 : 0.001;
-    ctx.strokeStyle = "#dfe9e9";
+    ctx.strokeStyle = "#2A2E36";
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let lat = Math.floor(bounds.minLat / step) * step; lat <= bounds.maxLat + step; lat += step) {
@@ -793,7 +793,7 @@ function mapDraw(st) {
         ctx.lineWidth = 1.6;
         ctx.stroke();
       } else {
-        ctx.strokeStyle = isSat ? "rgba(255, 240, 175, 0.58)" : isRoad ? "rgba(35, 78, 72, 0.34)" : "rgba(105, 130, 136, 0.48)";
+        ctx.strokeStyle = isSat ? "rgba(255, 240, 175, 0.58)" : isRoad ? "rgba(234, 170, 0, 0.38)" : "rgba(197, 200, 208, 0.42)";
         ctx.lineWidth = isSat ? 1.0 : 0.9;
         ctx.stroke();
       }
@@ -807,9 +807,9 @@ function mapDraw(st) {
     if (hPoly) {
       ctx.save();
       mapTracePolygon(st, ctx, hPoly.g, w, h);
-      ctx.fillStyle = isSat ? "rgba(79, 209, 181, 0.25)" : "rgba(8, 120, 95, 0.16)";
+      ctx.fillStyle = isSat ? "rgba(234, 170, 0, 0.28)" : "rgba(234, 170, 0, 0.18)";
       ctx.fill();
-      ctx.strokeStyle = isSat ? "#7ef5d8" : "#08785f";
+      ctx.strokeStyle = isSat ? "#F2B705" : "#EAAA00";
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.restore();
@@ -822,9 +822,9 @@ function mapDraw(st) {
     const rgb = MAP_POLY_RGB[st.selected.status];
     ctx.save();
     mapTracePolygon(st, ctx, selShape.g, w, h);
-    ctx.fillStyle = rgb ? `rgba(${rgb}, 0.28)` : (isSat ? "rgba(255,255,255,0.22)" : "rgba(22,47,49,0.14)");
+    ctx.fillStyle = "rgba(234, 170, 0, 0.28)";
     ctx.fill();
-    ctx.strokeStyle = rgb ? `rgb(${rgb})` : (isSat ? "#ffffff" : "#162f31");
+    ctx.strokeStyle = "#EAAA00";
     ctx.lineWidth = 2.6;
     ctx.stroke();
     ctx.restore();
@@ -836,8 +836,8 @@ function mapDraw(st) {
     const radiusPx = st.radiusFt * mapPxPerFoot(st);
     if (radiusPx > 4 && radiusPx < 4000) {
       ctx.save();
-      ctx.fillStyle = isSat ? "rgba(74, 222, 180, 0.14)" : "rgba(8, 120, 95, 0.08)";
-      ctx.strokeStyle = isSat ? "rgba(110, 240, 200, 0.92)" : "rgba(8, 120, 95, 0.65)";
+      ctx.fillStyle = "rgba(234, 170, 0, 0.12)";
+      ctx.strokeStyle = "rgba(234, 170, 0, 0.85)";
       ctx.lineWidth = isSat ? 2 : 1.6;
       ctx.setLineDash([6, 5]);
       ctx.beginPath();
@@ -858,7 +858,7 @@ function mapDraw(st) {
   if (st.selected && st.selected.neighbors?.length) {
     const [sx, sy] = mapProject(st, st.selected.parcel.lon, st.selected.parcel.lat);
     ctx.save();
-    ctx.strokeStyle = isSat ? "rgba(255, 255, 255, 0.4)" : "rgba(22, 47, 49, 0.22)";
+    ctx.strokeStyle = isSat ? "rgba(255, 255, 255, 0.4)" : "rgba(245, 246, 248, 0.22)";
     ctx.lineWidth = 1.1;
     for (const n of st.selected.neighbors) {
       if (n.status === "none" && !st.workOnly && !st.neighborCategory) continue;
@@ -880,7 +880,7 @@ function mapDraw(st) {
       ctx.arc(nx, ny, n.status === "none" ? 3.8 : 6, 0, Math.PI * 2);
       ctx.fillStyle = n.status === "none" ? (isSat ? "#dce7e8" : "#5f7a82") : MAP_COLORS[n.status];
       ctx.fill();
-      ctx.strokeStyle = isSat ? "#122124" : "white";
+      ctx.strokeStyle = isSat ? "#122124" : "#0B0C0E";
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
@@ -898,19 +898,19 @@ function mapDraw(st) {
     const r = isSel ? radius + 3.5 : isHov ? radius + 2 : radius;
     ctx.beginPath();
     ctx.arc(x, y, r + 2.2, 0, Math.PI * 2);
-    ctx.fillStyle = isSel ? (isSat ? "rgba(255,255,255,0.55)" : "rgba(22,47,49,0.28)") : "rgba(255,255,255,0.95)";
+    ctx.fillStyle = isSel ? "rgba(234, 170, 0, 0.55)" : "rgba(18, 20, 23, 0.95)";
     ctx.fill();
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = MAP_COLORS[p.status] || MAP_COLORS.none;
     ctx.fill();
     if (isSel || isHov) {
-      ctx.strokeStyle = isSat ? "#ffffff" : "#162f31";
+      ctx.strokeStyle = "#EAAA00";
       ctx.lineWidth = 2;
       ctx.stroke();
     }
     if (st.zoom >= 15.2 && p.address) {
-      mapDrawLabel(ctx, p.address, x + r + 5, y + 4, isSat);
+      mapDrawLabel(ctx, p.address, x + r + 5, y + 4, isSat || st.basemap === "plain");
     }
   }
 
@@ -919,13 +919,13 @@ function mapDraw(st) {
     const [x, y] = mapProject(st, st.selected.parcel.lon, st.selected.parcel.lat);
     ctx.beginPath();
     ctx.arc(x, y, 9, 0, Math.PI * 2);
-    ctx.fillStyle = isSat ? "rgba(255,255,255,0.45)" : "rgba(22, 47, 49, 0.2)";
+    ctx.fillStyle = "rgba(234, 170, 0, 0.35)";
     ctx.fill();
     ctx.beginPath();
     ctx.arc(x, y, 6, 0, Math.PI * 2);
-    ctx.fillStyle = "#162f31";
+    ctx.fillStyle = "#C8102E";
     ctx.fill();
-    ctx.strokeStyle = "white";
+    ctx.strokeStyle = "#EAAA00";
     ctx.lineWidth = 2;
     ctx.stroke();
   }
@@ -935,9 +935,9 @@ function mapDraw(st) {
     const [x, y] = mapProject(st, st.hovered.lon, st.hovered.lat);
     ctx.beginPath();
     ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = isSat ? "#4fd1b5" : "#2d4c52";
+    ctx.fillStyle = "#EAAA00";
     ctx.fill();
-    ctx.strokeStyle = isSat ? "#122124" : "white";
+    ctx.strokeStyle = "#0B0C0E";
     ctx.lineWidth = 1.6;
     ctx.stroke();
   }
@@ -945,14 +945,14 @@ function mapDraw(st) {
   // Compass / north arrow (top-right inside canvas)
   ctx.save();
   ctx.translate(w - 30, 32);
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
-  ctx.strokeStyle = "#d0dddd";
+  ctx.fillStyle = "rgba(18,20,23,0.92)";
+  ctx.strokeStyle = "#2A2E36";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(0, 0, 16, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = "#163e38";
+  ctx.fillStyle = "#EAAA00";
   ctx.beginPath();
   ctx.moveTo(0, -10);
   ctx.lineTo(4.2, 2);
@@ -1150,7 +1150,7 @@ function mapRenderInspector(st, data) {
   const deedLiber = p.deed_liber || st.selectedShape?.deed_liber || "";
   const deedFolio = p.deed_folio || st.selectedShape?.deed_folio || "";
   const deedRef = (deedLiber || deedFolio) ? [deedClerk, `${deedLiber || "—"} / ${deedFolio || "—"}`].filter(Boolean).join(" ") : "";
-  const platsCid = p.plats_cid || ({ calvert: "CA", "anne-arundel": "AA", "prince-georges": "PG", charles: "CH", "st-marys": "SM" }[p.county_slug] || "CA");
+  const platsCid = p.plats_cid || ((st.countyMeta || []).find(c => c.slug === p.county_slug) || {}).plats_cid || "CA";
   const platsUrl = `https://plats.msa.maryland.gov/pages/plats.aspx?cid=${encodeURIComponent(platsCid)}`;
 
   const gisHitsBox = (() => {
@@ -1295,7 +1295,7 @@ function mapRenderInspector(st, data) {
 function mapOpenAssignDialog(st, p, shape) {
   const dlg = modal("Assign file to parcel",
     `<div class="detail">
-      <p>Pick a file to link to <b>${esc(p.address || p.parcel_id)}</b> (${esc(p.county || "Calvert")} · ${esc(p.parcel_id)}). If this parcel isn’t in Properties yet, FileMap creates it automatically.</p>
+      <p>Pick a file to link to <b>${esc(p.address || p.parcel_id)}</b> (${esc(p.county || "Calvert")} · ${esc(p.parcel_id)}). If this parcel isn’t in Properties yet, FileMapMD creates it automatically.</p>
       <div class="mapAssignBar">
         <input type="search" data-assign-q placeholder="Search filename, title, or project…" maxlength="160">
         <label><input type="checkbox" data-assign-all>Show assigned</label>
@@ -1559,10 +1559,10 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
   if (current !== requestId || !container.isConnected) return;
   if (!summary.available) {
     container.innerHTML = `<div class="empty"><span class="tile">${icon("map")}</span>
-      <h2>Download a county directory first</h2>
-      <p>The map plots local parcel coordinates with company records.</p>
+      <h2>Download a Maryland county first</h2>
+      <p>Pick any of the 24 Maryland jurisdictions. FileMapMD stores public tax accounts and lot lines locally so the map can work offline.</p>
       <div class="buttons">
-        ${summary.offline ? '<button type="button" id="emptyMapCache" class="primary">Offline &amp; cache</button>' : '<a class="primary" href="#calvert">Open Calvert directory</a>'}
+        ${summary.offline ? '<button type="button" id="emptyMapCache" class="primary">Offline &amp; cache</button>' : '<a class="primary" href="#county/calvert">Choose a county to download</a>'}
         <a class="secondary" href="/demo/#map">Explore sample map ${icon("right")}</a>
       </div></div>`;
     if (summary.offline) $("#emptyMapCache", container).onclick = () => mapOpenCacheDialog(null);
@@ -1570,7 +1570,7 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
   }
 
   const initialCounties = new Set(summary.counties);
-  const savedLayer = mapPref("sitefile_map_layer", "road");
+  const savedLayer = mapPref("sitefile_map_layer", "plain");
   const initialLayer = summary.offline && savedLayer === "road" ? "plain" : ["plain", "road", "satellite"].includes(savedLayer) ? savedLayer : "road";
   const initialLabels = mapPref("sitefile_map_labels", "1") !== "0";
   const initialLots = mapPref("sitefile_map_lots", "1") !== "0";
@@ -1635,8 +1635,10 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
                 </div>`).join("")}
               ${demo ? `<small>Live GIS overlays disabled in sample library.</small>` : ""}
               <hr class="mapMenuSep">
-              <h4>Load county lots (local DB)</h4>
-              <div data-county-list></div>
+              <h4>Maryland counties</h4>
+              <p class="mapCountyHint">Download any of the 24 jurisdictions. Downloaded counties stay on this computer.</p>
+              <input type="search" class="mapCountyFilter" data-county-filter placeholder="Find a county" maxlength="40" aria-label="Find a Maryland county">
+              <div class="mapCountyList" data-county-list></div>
             </div>
           </div>
         </div>
@@ -1961,7 +1963,10 @@ async function mapRenderCountyList(st, host) {
       toast(c.error ? `${c.short}: ${c.error}` : `${c.name} ready (${c.total.toLocaleString()} accounts)`);
     }
   }
-  host.innerHTML = items.map(c => {
+  const downloadedCount = items.filter(c => c.downloaded).length;
+  const filter = (host.dataset.filter || "").trim().toLowerCase();
+  const visible = items.filter(c => !filter || `${c.short} ${c.name} ${c.slug}`.toLowerCase().includes(filter));
+  host.innerHTML = `<small class="mapCountySaved">${downloadedCount} of ${items.length} downloaded locally</small>` + visible.map(c => {
     const checked = st.counties.has(c.slug);
     const pct = c.running && c.expected ? Math.min(100, Math.round((c.loaded / c.expected) * 100)) : 0;
     const stageLabel = c.stage === "polygons" ? "Lot lines " : c.stage === "gis" ? "GIS overlays " : "";
@@ -1971,12 +1976,20 @@ async function mapRenderCountyList(st, host) {
       ? `<small>${c.queued ? "Queued…" : `${stageLabel}${(c.loaded || 0).toLocaleString()} / ${(c.expected || 0).toLocaleString() || "…"}${c.expected ? " (" + pct + "%)" : ""}`}</small><button type="button" class="text" data-cancel-county="${c.slug}">Cancel</button>`
       : c.downloaded
         ? `<small>${c.total.toLocaleString()} · ${savedTag}${esc((c.refreshed||"").slice(0,10))}</small>${demo || st.offline ? "" : `${!c.polygons_total ? `<button type="button" class="text" data-dl-lots="${c.slug}">Download lots</button>` : ""}${!c.gis_total ? `<button type="button" class="text" data-dl-gis="${c.slug}">Download GIS</button>` : ""}<button type="button" class="text" data-dl-county="${c.slug}">Refresh</button>`}`
-        : (demo || st.offline ? `<small>—</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
+        : (demo || st.offline ? `<small>Not downloaded</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
     return `<div class="mapMenuRow">
-      <label><input type="checkbox" data-county-toggle="${c.slug}" ${checked ? "checked" : ""} ${!c.downloaded && !demo ? "disabled" : ""}>${esc(c.short)}</label>
+      <label><input type="checkbox" data-county-toggle="${c.slug}" ${checked ? "checked" : ""} ${!c.downloaded && !demo ? "disabled" : ""}>${esc(c.short)}${c.downloaded ? ' <i class="mapCountyDot" title="Downloaded locally"></i>' : ""}</label>
       <span class="mapCountyRight">${right}</span>
     </div>${c.error && !c.running ? `<small class="mapCountyErr">${esc(c.error)}</small>` : ""}`;
   }).join("");
+  const filterBox = host.parentElement?.querySelector("[data-county-filter]");
+  if (filterBox && !filterBox.dataset.bound) {
+    filterBox.dataset.bound = "1";
+    filterBox.oninput = () => {
+      host.dataset.filter = filterBox.value;
+      mapRenderCountyList(st, host);
+    };
+  }
   $$("[data-county-toggle]", host).forEach(cb => {
     cb.onchange = async () => {
       const slug = cb.dataset.countyToggle;

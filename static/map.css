@@ -2,9 +2,9 @@
 .mapToolbar {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mapSearchWrap {position:relative;flex:1;min-width:220px}
 .mapSearch {height:32px;display:flex;align-items:center;gap:8px;background:var(--page);border:1px solid var(--line);border-radius:6px;padding:0 10px;color:var(--quiet)}
-.mapSearch:focus-within {border-color:#c5c7d4;background:white;box-shadow:0 0 0 3px #5e6ad214}
+.mapSearch:focus-within {border-color:var(--md-gold);background:var(--raised);box-shadow:0 0 0 3px #EAAA0024}
 .mapSearch input {width:100%;border:none;outline:none;background:none;font-size:13px;color:var(--ink)}
-.mapSearchDrop {position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:20;background:white;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #08090a14;max-height:320px;overflow:auto;padding:4px}
+.mapSearchDrop {position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:20;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #08090a14;max-height:320px;overflow:auto;padding:4px}
 .mapSearchDrop button {display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border-radius:6px;justify-content:flex-start}
 .mapSearchDrop button:hover {background:var(--tint)}
 .mapSearchDrop i,.mapLegendItem i,.mapStatusPill i,.mapTipHead i,.mapNeighbor i {width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
@@ -16,42 +16,46 @@
 .mapSearchDrop span {display:block;min-width:0}
 .mapSearchDrop strong,.mapSearchDrop small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mapDropEmpty {padding:12px;color:var(--quiet);font-size:14px}
-#mapCategory {height:32px;line-height:30px;border:1px solid var(--line);border-radius:6px;background:white;padding:0 10px;font-size:13px;font-weight:510;color:var(--text)}
+#mapCategory {height:32px;line-height:30px;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:0 10px;font-size:13px;font-weight:510;color:var(--text)}
 .mapDemoBadge {display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:510;color:var(--quiet);background:var(--tint);border:1px solid var(--line);border-radius:6px;padding:6px 10px;white-space:nowrap}
 .mapDemoLink,.mapCacheBtn {height:32px}
 .mapCacheBtn {padding:0 10px;font-size:12px}
 .mapCacheGrid {display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
-.mapCacheGrid>div {background:#f4f8f7;border:1px solid var(--rule);border-radius:9px;padding:9px 10px}
+.mapCacheGrid>div {background:var(--raised);border:1px solid var(--rule);border-radius:9px;padding:9px 10px}
 .mapCacheGrid b {display:block;font-size:15px;font-variant-numeric:tabular-nums;color:var(--ink)}
 .mapCacheGrid small {font-size:11.5px;margin-top:2px}
-.mapPrefetchStatus {background:#f2f8f6;border:1px solid #c5dfd5;border-radius:10px;padding:11px 13px;margin:12px 0;font-size:13px}
+.mapPrefetchStatus {background:var(--raised);border:1px solid #c5dfd5;border-radius:10px;padding:11px 13px;margin:12px 0;font-size:13px}
 .mapPrefetchStatus progress {width:100%;accent-color:var(--green);height:8px;margin-top:6px}
 .mapCacheActions {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;flex-wrap:wrap}
 .mapLegend {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mapLegendItem {display:inline-flex;align-items:center;gap:6px;background:white;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;font-weight:510;color:var(--text)}
+.mapLegendItem {display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;font-weight:510;color:var(--text)}
 .mapLegendItem b {font-size:11px;color:var(--quiet);font-variant-numeric:tabular-nums}
 .mapLegendItem:hover {border-color:#d0d0d4;background:var(--page)}
-.mapLegendItem[aria-pressed="true"] {border-color:#c5c7d4;background:#ececef;color:var(--ink)}
+.mapLegendItem[aria-pressed="true"] {border-color:var(--md-gold);background:var(--raised);color:var(--ink)}
 .mapLegendItem[aria-pressed="true"] b {color:var(--ink)}
 .mapTotal {margin-left:auto;font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}
 
 .mapWorkspace {display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr);gap:10px;align-items:stretch;flex:1;height:auto;min-height:0;overflow:hidden}
-.mapStage {position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#ececef;height:100%;min-height:0;max-height:100%;box-shadow:none}
+.mapStage {position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--raised);height:100%;min-height:0;max-height:100%;box-shadow:none}
 .mapCanvas {width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .mapCanvas.grabbing {cursor:grabbing}
 .mapTip {position:absolute;pointer-events:none;background:rgba(22,47,49,.95);color:white;border-radius:9px;padding:8px 11px;max-width:240px;box-shadow:0 6px 18px #102a3030;z-index:5}
 .mapLayers {position:absolute;left:14px;top:14px;display:flex;align-items:center;gap:8px;z-index:4}
-.mapLayerSwitch {display:flex;background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:none}
+.mapLayerSwitch {display:flex;background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:none}
 .mapLayerSwitch button {padding:5px 10px;font-size:12px;font-weight:510;color:var(--text);border-radius:0;min-height:28px}
 .mapLayerSwitch button+button {border-left:1px solid var(--rule)}
 .mapLayerSwitch button:hover {background:var(--page)}
-.mapLayerSwitch button[aria-pressed="true"] {background:var(--ink);color:white}
-.mapLabelsToggle {display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:6px;padding:0 8px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none;cursor:pointer}
+.mapLayerSwitch button[aria-pressed="true"] {background:var(--md-gold);color:#0B0C0E}
+.mapLabelsToggle {display:inline-flex;align-items:center;gap:6px;background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;padding:0 8px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none;cursor:pointer}
 .mapLabelsToggle input {accent-color:var(--ink);margin:0}
 .mapMenuWrap {position:relative}
-.mapMenuBtn {background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:6px;padding:0 9px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none}
+.mapMenuBtn {background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;padding:0 9px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none}
 .mapMenuBtn:hover,.mapMenuBtn[aria-expanded="true"] {background:var(--page);border-color:#d0d0d4}
-.mapMenu {position:absolute;top:calc(100% + 4px);left:0;z-index:12;min-width:250px;background:white;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #08090a14;padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.mapMenu {position:absolute;top:calc(100% + 4px);left:0;z-index:12;min-width:280px;max-width:min(420px,92vw);background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #00000055;padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.mapCountyHint,.mapCountySaved {color:var(--quiet);font-size:11.5px;margin:0}
+.mapCountyFilter {width:100%;height:28px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink);padding:0 8px}
+.mapCountyList {max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px}
+.mapCountyDot {width:6px;height:6px;border-radius:50%;background:var(--md-gold);display:inline-block;margin-left:4px}
 .mapMenu h4 {margin:4px 0 2px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--quiet)}
 .mapMenuRow {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--ink)}
 .mapMenuRow label {display:flex;align-items:center;gap:7px;cursor:pointer;min-width:0}
@@ -61,37 +65,37 @@
 .mapCountyRight {display:inline-flex;align-items:center;gap:8px;white-space:nowrap;flex-wrap:wrap;justify-content:flex-end}
 .mapGisChips {display:flex;flex-wrap:wrap;gap:6px}
 .mapGisChip {font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid transparent}
-.mapGisChip.gis-flood {background:#e8f2fd;color:#144d94;border-color:#bfd7f6}
-.mapGisChip.gis-flood-high {background:#fdeceb;color:#9b201a;border-color:#f0c2be}
-.mapGisChip.gis-wetland {background:#e6f6f2;color:#0e5f4d;border-color:#b7dfd5}
-.mapGisChip.gis-easement {background:#eef6e8;color:#2c5e2e;border-color:#c6deb7}
-.mapGisChip.gis-neutral {background:#f2f5f6;color:#4a5e61;border-color:#d4dde0}
+.mapGisChip.gis-flood {background:#1c2838;color:#8fb4e0;border-color:#2d4a6a}
+.mapGisChip.gis-flood-high {background:#3A1816;color:#F0B4B0;border-color:#6a2a28}
+.mapGisChip.gis-wetland {background:#163026;color:#7dcea0;border-color:#245844}
+.mapGisChip.gis-easement {background:#24301c;color:#b7d59a;border-color:#3d5430}
+.mapGisChip.gis-neutral {background:var(--raised);color:var(--text);border-color:var(--line)}
 .mapCountyErr {color:#954118;font-size:11.5px;margin:-4px 0 2px;display:block}
 .mapMenuSep {border:none;border-top:1px solid var(--rule);margin:4px 0}
-.mapAttribution {position:absolute;right:58px;bottom:14px;background:rgba(255,255,255,.88);border:1px solid #d5e1e1;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#415659;pointer-events:none;max-width:calc(100% - 220px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mapAttribution {position:absolute;right:58px;bottom:14px;background:rgba(18,20,23,.88);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:10.5px;color:var(--quiet);pointer-events:none;max-width:calc(100% - 220px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mapTipHead {display:flex;align-items:center;gap:7px}
 .mapTip strong {color:white;font-size:13px}
 .mapTip small {color:#cfe0df;font-size:11.5px}
-.mapScale {position:absolute;left:14px;bottom:14px;display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.9);border:1px solid #d5e1e1;border-radius:7px;padding:4px 9px;font-size:11.5px;color:var(--ink);pointer-events:none}
+.mapScale {position:absolute;left:14px;bottom:14px;display:flex;align-items:center;gap:8px;background:rgba(18,20,23,.9);border:1px solid var(--line);border-radius:7px;padding:4px 9px;font-size:11.5px;color:var(--ink);pointer-events:none}
 .mapScale span {display:block;height:4px;border:1.5px solid #163e38;border-top:none}
-.mapZoomControls {position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;background:white;border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:none}
+.mapZoomControls {position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:none}
 .mapZoomControls button {width:36px;height:36px;border-radius:0}
 .mapZoomControls button+button {border-top:1px solid var(--rule)}
 
-.mapInspector {background:white;border:1px solid var(--line);border-radius:8px;box-shadow:none;overflow-x:hidden;overflow-y:auto;height:100%;min-height:0;max-height:100%}
+.mapInspector {background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:none;overflow-x:hidden;overflow-y:auto;height:100%;min-height:0;max-height:100%}
 .mapInspectorEmpty {padding:36px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
 .mapInspectorEmpty h3 {font-size:18px;letter-spacing:-.02em}
 .mapInspectorEmpty p {color:var(--quiet);font-size:14px;line-height:1.55;max-width:32ch}
-.mapTipText {background:#f2f8f6;padding:10px 12px;border-radius:9px;font-size:12.5px!important}
+.mapTipText {background:var(--raised);padding:10px 12px;border-radius:9px;font-size:12.5px!important}
 .mapInspectorInner {padding:18px 20px 22px;display:flex;flex-direction:column;gap:14px}
 .mapInspectorTop {display:flex;align-items:center;justify-content:space-between;gap:10px}
-.mapStatusPill {display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:#f2f6f6;color:var(--ink)}
+.mapStatusPill {display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--raised);color:var(--ink)}
 .mapInspector h2 {font-size:19px;letter-spacing:-.02em;line-height:1.25}
 .mapSub {font-size:13.5px;color:var(--quiet);margin-top:-10px}
-.mapAlert {background:#fff1ef;border:1px solid #f0c2bd;border-radius:10px;padding:10px 12px;font-size:13px;color:#8e251d}
+.mapAlert {background:#3A1816;border:1px solid #6a2a28;border-radius:10px;padding:10px 12px;font-size:13px;color:#F0B4B0}
 .mapAlert ul {margin:4px 0 0 18px;padding:0}
-.mapPending {display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff8e8;border:1px solid #ecd49d;border-radius:10px;padding:10px 12px;font-size:13px}
-.mapPending small {font-size:12px;color:#7a5a18}
+.mapPending {display:flex;align-items:center;justify-content:space-between;gap:10px;background:#3A2E12;border:1px solid #6a5420;border-radius:10px;padding:10px 12px;font-size:13px}
+.mapPending small {font-size:12px;color:#F2B705}
 .mapPending a {min-height:32px;padding:0 10px;font-size:12.5px}
 .mapMeta dl {display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;font-size:13px}
 .mapMeta dt {font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--quiet);font-weight:600}
@@ -100,7 +104,7 @@
 .mapCopyBtn:hover {opacity:1;background:var(--tint);color:var(--ink)}
 .mapCopyBtn svg {width:13px;height:13px}
 .mapMeta div:last-child {grid-column:1/-1}
-.mapLegal {font-size:12.5px;color:var(--text);background:#f4f8f7;padding:9px 11px;border-radius:8px;overflow-wrap:anywhere}
+.mapLegal {font-size:12.5px;color:var(--text);background:var(--raised);padding:9px 11px;border-radius:8px;overflow-wrap:anywhere}
 .mapSection {border-top:1px solid var(--rule);padding-top:13px;display:flex;flex-direction:column;gap:9px}
 .mapSection h3 {font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--quiet)}
 .mapAddBtn {width:100%}
@@ -111,32 +115,32 @@
 .mapAssignBar label {display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text);white-space:nowrap}
 .countyReviewBlock {margin-top:20px;display:flex;flex-direction:column;gap:8px}
 .countyReviewBlock h3 {font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--quiet)}
-.autoAssignBox {background:#f4f8f7;border:1px solid var(--rule);border-radius:10px;padding:10px 14px;margin:10px 0;font-size:13px}
+.autoAssignBox {background:var(--raised);border:1px solid var(--rule);border-radius:10px;padding:10px 14px;margin:10px 0;font-size:13px}
 .autoAssignBox summary {cursor:pointer;font-weight:600;color:var(--ink)}
 .autoAssignOpts {display:flex;flex-wrap:wrap;gap:16px;margin-top:8px}
 .autoAssignOpts label {display:flex;align-items:center;gap:6px;cursor:pointer}
 .autoAssignOpts input {accent-color:var(--ink)}
 .groupHead {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.groupSwitch {display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:white}
-.groupSwitch button {padding:5px 11px;font-size:12.5px;font-weight:600;color:#334e52;border-radius:0;min-height:30px}
+.groupSwitch {display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.groupSwitch button {padding:5px 11px;font-size:12.5px;font-weight:600;color:var(--text);border-radius:0;min-height:30px}
 .groupSwitch button+button {border-left:1px solid var(--rule)}
-.groupSwitch button[aria-pressed="true"] {background:var(--ink);color:white}
+.groupSwitch button[aria-pressed="true"] {background:var(--md-gold);color:#0B0C0E}
 .mapMuted {font-size:13px;color:var(--quiet)}
 .mapMiniStats {display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-.mapMiniStats>div {background:#f6f9f9;border:1px solid var(--rule);border-radius:8px;padding:7px 6px;text-align:center}
-.mapMiniStats>div.has {background:#e9f6f0;border-color:#c6e4d8}
+.mapMiniStats>div {background:var(--raised);border:1px solid var(--rule);border-radius:8px;padding:7px 6px;text-align:center}
+.mapMiniStats>div.has {background:#163026;border-color:#245844}
 .mapMiniStats b {display:block;font-size:15px;font-variant-numeric:tabular-nums;color:var(--ink)}
-.mapMiniStats>div.has b {color:var(--dark)}
+.mapMiniStats>div.has b {color:var(--ink)}
 .mapMiniStats small {font-size:10.5px;margin-top:1px}
 .mapDocs,.mapNeighbors {display:flex;flex-direction:column;gap:6px}
-.mapDocRow,.mapNeighbor {display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--rule);border-radius:9px;background:white;justify-content:flex-start}
+.mapDocRow,.mapNeighbor {display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--rule);border-radius:9px;background:var(--surface);justify-content:flex-start}
 .mapDocRow:hover,.mapNeighbor:hover {background:var(--page);border-color:#d0d0d4}
-.mapDocBadge {font-size:10.5px;font-weight:700;padding:3px 6px;border-radius:5px;background:#e8eff0;color:#2e4a4e;flex:none}
+.mapDocBadge {font-size:10.5px;font-weight:700;padding:3px 6px;border-radius:5px;background:var(--raised);color:var(--md-gold);flex:none}
 .mapDocText,.mapNeighbor span {flex:1;min-width:0}
 .mapDocText strong,.mapDocText small,.mapNeighbor strong,.mapNeighbor small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mapDocRow svg,.mapNeighbor svg {width:15px;color:var(--quiet);flex:none}
 .mapNeighborHead {display:flex;align-items:center;justify-content:space-between;gap:8px}
-.mapNeighborHead select {border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12.5px;background:white}
+.mapNeighborHead select {border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12.5px;background:var(--surface)}
 .mapNeighborFilters {display:flex;gap:14px;font-size:12.5px;color:var(--text)}
 .mapNeighborFilters label {display:flex;align-items:center;gap:5px;cursor:pointer}
 .mapNeighborFilters input {accent-color:var(--ink)}

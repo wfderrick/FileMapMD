@@ -1,4 +1,4 @@
-# FileMap · Windows deployment pilot
+# FileMapMD · Windows deployment pilot
 
 Use one dedicated Windows server for the worker and a separate IIS application for staff. PostgreSQL can be local or on a managed database host. Start with one approved UNC subfolder and a small group of employees. The project files stay on their existing shares. Do not publish the Python console, its data directory or the repository through IIS.
 
@@ -9,7 +9,7 @@ From the distribution, run commands in the server directory. Publish only the si
 - Back up any existing database and the entire private data directory first. Stop earlier consoles and workers. Rehearse on a copy. Plan a maintenance window for building the project index.
 - Prepare Python 3.11 or later, PostgreSQL with matching pg_dump and pg_restore, and the .NET 10 Hosting Bundle for IIS. Use approved package sources. The optional CAD reader still needs the separate .NET 8 Windows Desktop runtime. Only the browser and Civil 3D are needed at staff desks.
 - Give the worker a domain service account with read and traverse rights on the approved UNC folders. Use a group managed service account (gMSA) authorized on the server for the task template. Grant it batch logon and access to its dedicated local data and backup destinations. Only IT should be able to modify application code, Python, PostgreSQL tools or task definitions.
-- Create a dedicated UTF-8 database. The worker connects as the FileMap schema owner. Create a separate, non-owner PostgreSQL login named sitefile_portal with CONNECT and no inherited catalog rights. Neither login needs superuser privileges.
+- Create a dedicated UTF-8 database. The worker connects as the FileMapMD schema owner. Create a separate, non-owner PostgreSQL login named sitefile_portal with CONNECT and no inherited catalog rights. Neither login needs superuser privileges.
 - Store a libpq service file containing a [sitefile] section outside both application folders. Set host, port, dbname, user, approved authentication and connection protection. For remote TLS use sslmode=verify-full and a trusted sslrootcert. Restrict the file and any password file to the relevant service and administrators. Never put secrets in scripts or machine-wide environment variables. The portal uses its own protected Npgsql configuration.
 - Prepare separate directories for the library and backup sets. Keep both outside indexed shares. Use UNC paths instead of mapped letters and check for alternate paths to the same folder. The optional `map-tiles/` cache inside the data directory holds disposable public map imagery and parcel boundaries and can be excluded from backups.
 
@@ -17,9 +17,9 @@ From the distribution, run commands in the server directory. Publish only the si
 python -m venv .venv
 $py = (Resolve-Path '.\.venv\Scripts\python.exe').Path
 & $py -m pip install -r requirements-server.txt
-$env:PGSERVICEFILE = 'D:\FileMapPrivate\pg_service.conf'
-$env:FILEMAP_POSTGRES_DSN = 'service=sitefile'
-$env:FILEMAP_DATA_DIR = 'D:\FileMapData'
+$env:PGSERVICEFILE = 'D:\FileMapMDPrivate\pg_service.conf'
+$env:FILEMAPMD_POSTGRES_DSN = 'service=sitefile'
+$env:FILEMAPMD_DATA_DIR = 'D:\FileMapMDData'
 ~~~
 
 For an existing SQLite library, follow POSTGRES.md and run the migration once before initializing a new catalog. Preserve its files directory. For an empty or existing PostgreSQL database run the following to initialize or update the tables and inspect sources.
@@ -46,11 +46,11 @@ Use an isolated IIS application pool, HTTPS binding and Windows Authentication. 
 
 | Variable | Example or purpose |
 | --- | --- |
-| FILEMAP_STAFF_DB | Npgsql connection for sitefile_portal with verified database identity |
-| FILEMAP_STAFF_ROOTS | \\fileserver\Surveys\Pilot or multiple explicit UNC folders separated by semicolons |
-| FILEMAP_STAFF_GROUP | COMPANY\FileMapReaders |
-| FILEMAP_ENGINEER_GROUP | COMPANY\FileMapEngineers |
-| FILEMAP_ADMIN_GROUP | COMPANY\FileMapAdmins |
+| FILEMAPMD_STAFF_DB | Npgsql connection for sitefile_portal with verified database identity |
+| FILEMAPMD_STAFF_ROOTS | \\fileserver\Surveys\Pilot or multiple explicit UNC folders separated by semicolons |
+| FILEMAPMD_STAFF_GROUP | COMPANY\FileMapMDReaders |
+| FILEMAPMD_ENGINEER_GROUP | COMPANY\FileMapMDEngineers |
+| FILEMAPMD_ADMIN_GROUP | COMPANY\FileMapMDAdmins |
 
 The reader group is required. Engineer and administrator groups are optional. Use distinct domain-qualified names. Membership in any configured group admits the employee. Administrator takes precedence over engineer, followed by reader. Review nested membership with IT.
 
@@ -64,7 +64,7 @@ Every role must pass a live read check for each candidate under the employee's W
 
 IT must verify Kerberos delegation to SMB for this domain and IIS identity. Confirm the actual employee identity on the file server from a second machine. If authorized searches return empty results, check that identity and the UNC allowlist. Never substitute the worker's credentials for a failed access check. See [Microsoft Windows Authentication](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/windowsauth?view=aspnetcore-10.0).
 
-FileMap records authenticated sessions, searches, project requests, personal workflow actions, previews, nearby requests, exports, health views and rejected role checks in sitefile.portal_audit. Fields include time, account, role, action, outcome and count returned. Search terms, file paths and denied candidate counts are omitted. Audit insertion must succeed before results are returned. Use IIS logs for authentication failures and file-server auditing for actual file opens. Set access, archive and retention rules for all logs. Database owners can change the audit table.
+FileMapMD records authenticated sessions, searches, project requests, personal workflow actions, previews, nearby requests, exports, health views and rejected role checks in sitefile.portal_audit. Fields include time, account, role, action, outcome and count returned. Search terms, file paths and denied candidate counts are omitted. Audit insertion must succeed before results are returned. Use IIS logs for authentication failures and file-server auditing for actual file opens. Set access, archive and retention rules for all logs. Database owners can change the audit table.
 
 ## 3. Back up and monitor
 
@@ -73,8 +73,8 @@ $settings = @{
   Python = $py
   Account = 'COMPANY\SitefileWorker$'
   ServiceFile = $env:PGSERVICEFILE
-  DataDir = $env:FILEMAP_DATA_DIR
-  Destination = 'E:\FileMapBackups'
+  DataDir = $env:FILEMAPMD_DATA_DIR
+  Destination = 'E:\FileMapMDBackups'
   PgBin = 'C:\Program Files\PostgreSQL\16\bin'
 }
 .\deploy\Install-Tasks.ps1 @settings
@@ -85,7 +85,7 @@ The preview checks the current caller's setup. Test with the task identity on th
 
 ~~~powershell
 .\deploy\Install-Tasks.ps1 @settings -Install
-Get-ScheduledTask -TaskName 'FileMap-*' | Get-ScheduledTaskInfo
+Get-ScheduledTask -TaskName 'FileMapMD-*' | Get-ScheduledTaskInfo
 & $py -B server_ops.py health
 & $py -B app.py --external-worker --open
 ~~~
@@ -104,13 +104,13 @@ The worker reports every 20 seconds. New and modified files on scheduled roots a
 
 Each completed folder contains a custom PostgreSQL dump of the sitefile schema, inventoried immutable uploads, checksums and a manifest. pg_dump and the inventory use the same [exported snapshot](https://www.postgresql.org/docs/16/functions-admin.html#FUNCTIONS-SNAPSHOT-SYNCHRONIZATION). The job reads the archive with pg_restore and checks the copied bytes before publishing the folder. Ignore .partial sets. Verification detects damage and does not authenticate an untrusted archive. Use protected off-host storage and monitor capacity. Every run makes a full copy. Apply the company's retention policy separately.
 
-Keep independent backups of the original shares, ACLs, application configuration, credentials, certificates, database roles, county snapshots and any other data outside the FileMap schema and managed files.
+Keep independent backups of the original shares, ACLs, application configuration, credentials, certificates, database roles, county snapshots and any other data outside the FileMapMD schema and managed files.
 
 1. Use a trusted backup, an isolated machine without live share access, an empty test database and an empty test data directory. Keep all workers stopped. Configure a separate libpq service named sitefile_restore with the test owner and test database. Verify its host and database independently.
 2. Run each command below separately and stop on any failure. Substitute the selected complete folder.
 
 ~~~powershell
-$set = 'E:\FileMapBackups\REPLACE_WITH_COMPLETE_SET'
+$set = 'E:\FileMapMDBackups\REPLACE_WITH_COMPLETE_SET'
 & $py -B server_ops.py verify $set
 & "$($settings.PgBin)\pg_restore.exe" --single-transaction --no-owner --no-privileges --dbname='service=sitefile_restore' "$set\catalog.dump"
 Copy-Item -LiteralPath "$set\files" -Destination 'D:\RestoreTest\files' -Recurse

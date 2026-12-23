@@ -1,3 +1,3 @@
 @echo off
-rem Compatibility launcher. FileMap was previously named Sitefile.
-call "%~dp0Start FileMap.cmd"
+rem Compatibility launcher. FileMapMD was previously named Sitefile, then FileMap.
+call "%~dp0Start FileMapMD.cmd"

@@ -1,35 +1,65 @@
 "use strict";
 
 let countyTimer;
+let countyCatalog = [];
 const countyPlat = p=>[["Lot",p.lot],["Block",p.block],["Section",p.section]]
   .filter(([,v])=>v).map(([label,v])=>label+" "+v).join(" · ");
 const countyDate = iso=>new Date(iso).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
 const countyStreet = p => [p.address||"No street address",p.unit].filter(Boolean).join(" · ");
 const countyCounts = p => plural(p.documents,"document")+" · "+plural(p.projects,"project");
+const countySlug = () => (typeof selectedCounty==="string" && selectedCounty) || "calvert";
+
+async function loadCountyCatalog() {
+  if (countyCatalog.length) return countyCatalog;
+  try {
+    const res = await request("counties");
+    countyCatalog = res.items || [];
+  } catch {
+    countyCatalog = [{slug:"calvert", name:"Calvert County", short:"Calvert", downloaded:false, total:0}];
+  }
+  return countyCatalog;
+}
+
+function countyPickerMarkup(items, current) {
+  return `<label class="countyPick">County
+    <select id="countyPick" aria-label="Maryland county">
+      ${items.map(c=>`<option value="${esc(c.slug)}" ${c.slug===current?"selected":""}>${esc(c.short)}${c.downloaded?" · downloaded":""}</option>`).join("")}
+    </select>
+  </label>`;
+}
 
 function countyStatus(status) {
   clearTimeout(countyTimer);
   const box=$("#countyStatus");
   const sample="Fictional accounts for testing. The sample library never contacts Maryland.";
   const updated=status.total?`${status.total.toLocaleString()} accounts · Refreshed ${countyDate(status.refreshed)}
-    · Source updated ${countyDate(status.source_stamp*1000)}`:"Download the county directory to search locally, even without an internet connection.";
+    · Source updated ${countyDate(status.source_stamp*1000)}`:`Download the ${status.short||"county"} directory to search locally, even without an internet connection.`;
   const progress=status.running?`<p role="status">Updating · ${status.loaded.toLocaleString()} of ${status.expected.toLocaleString()||"…"} accounts</p>`:"";
-  box.innerHTML=`<div><strong>${demo?"Sample directory":"Maryland Open Data"}</strong>
+  const downloaded = countyCatalog.filter(c=>c.downloaded).length;
+  box.innerHTML=`<div class="countyStatusMain">${countyPickerMarkup(countyCatalog, status.slug||countySlug())}
+    <strong>${demo?"Sample directory":"Maryland Open Data"} · ${esc(status.name||"Maryland")}</strong>
     <p>${demo?sample:updated}</p>${progress}
+    ${!demo?`<p class="countySaved">${downloaded} of ${countyCatalog.length||24} Maryland jurisdictions downloaded locally.</p>`:""}
     ${status.error?`<p role="alert">${esc(status.error)} Previous records are unchanged.</p>`:""}</div>
     ${demo?"":`<button class="secondary" type="button">${icon(status.running?"x":"refresh")}
         ${status.running?"Cancel refresh":status.total?"Refresh directory":"Download directory"}</button>`}`;
-  if(!demo)$("button",box).onclick=async e=>{
+  const pick=$("#countyPick", box);
+  if(pick) pick.onchange=()=>{
+    selectedCounty=pick.value;
+    location.hash="#county/"+selectedCounty;
+  };
+  if(!demo)$("button.secondary",box).onclick=async e=>{
     if(status.running){
       e.currentTarget.disabled=true;
-      try{await request("calvert/cancel",{});}
+      try{await request("calvert/cancel",{county:status.slug||countySlug()});}
       catch(err){toast(err.message);}
     }else{
-      formDialog(status.total?"Refresh Calvert County":"Download Calvert County",
-        "<p>Fetch public tax accounts, addresses, legal descriptions, land areas and coordinates for Calvert County from Maryland Open Data.</p>"+
-        "<p>Search stays local. FileMap sends no company data. A successful refresh replaces only the public directory. Company properties and files stay unchanged.</p>",
+      const label=status.name||"this county";
+      formDialog(status.total?`Refresh ${label}`:`Download ${label}`,
+        `<p>Fetch public tax accounts, addresses, legal descriptions, land areas and coordinates for <b>${esc(label)}</b> from Maryland Open Data.</p>`+
+        "<p>Search stays local. FileMapMD sends no company data. A successful refresh replaces only the public directory. Company properties and files stay unchanged.</p>",
         status.total?"Start refresh":"Download directory",async ()=>{
-          const result=await request("calvert/refresh",{});
+          const result=await request("calvert/refresh",{county:status.slug||countySlug()});
           if(section==="calvert")countyStatus(result);
         });
     }
@@ -37,10 +67,10 @@ function countyStatus(status) {
   if(status.running)countyTimer=setTimeout(async()=>{
     const current=requestId;
     try{
-      const next=await request("calvert/status");
+      const next=await request("calvert/status?county="+encodeURIComponent(status.slug||countySlug()));
       if(section!=="calvert"||requestId!==current)return;
       if(next.running)countyStatus(next);
-      else {toast(next.error||"Directory refreshed");await refresh();}
+      else {toast(next.error||"Directory refreshed"); countyCatalog=[]; await refresh();}
     }catch(err){if(section==="calvert")renderError(err);}
   },1800);
 }
@@ -61,11 +91,13 @@ function countyRow(p,i) {
 function showCounty(p,status) {
   const linked=p.company.map(item=>`<a class="countyCompany" href="#property/${item.id}"><span>
     <strong>${esc(item.address||item.parcel_id)}</strong><small>${countyCounts(item)}</small></span>${icon("right")}</a>`).join("");
+  const countyName=status.name||p.county||"Maryland";
+  const plats=status.plats_cid||"CA";
   const drawer=modal("County record",`<div class="detail">
     <div class="summary"><span class="tile">${icon("pin")}</span><div><h2>${esc(countyStreet(p))}</h2>
       <p>${esc([place(p),p.zip].filter(Boolean).join(" "))}</p></div></div>
-    <h3>Calvert County · Maryland</h3>
-    ${pairs([["Tax account",p.parcel_id],["Full account","05-"+p.parcel_id],
+    <h3>${esc(countyName)} · Maryland</h3>
+    ${pairs([["Tax account",p.parcel_id],["Full account",(status.code||"")+(status.code?"-":"")+p.parcel_id],
       ["Tax map",p.tax_map||"—"],["Grid",p.grid||"—"],["Parcel",p.parcel_no||"—"],
       ["Plat ref",(p.plat_liber||p.plat_folio)?`Liber ${p.plat_liber||"—"} / Folio ${p.plat_folio||"—"}`:"—"],
       ["Deed ref",(p.deed_liber||p.deed_folio)?[p.deed_clerk,`${p.deed_liber||"—"} / ${p.deed_folio||"—"}`].filter(Boolean).join(" "):"—"],
@@ -73,14 +105,14 @@ function showCounty(p,status) {
       ["Plat number",p.plat||"—"],["Subdivision",p.subdivision_name||p.subdivision_code||"—"],
       ["Land area",p.acres?p.acres+" acres":"—"],
       ["Latitude",p.latitude],["Longitude",p.longitude]])}
-    ${demo?"":`<a class="text countyLink" target="_blank" rel="noopener" href="https://plats.msa.maryland.gov/pages/plats.aspx?cid=CA">${icon("open")}Look up on Plats.net ${icon("right")}</a>`}
+    ${demo?"":`<a class="text countyLink" target="_blank" rel="noopener" href="https://plats.msa.maryland.gov/pages/plats.aspx?cid=${encodeURIComponent(plats)}">${icon("open")}Look up on Plats.net ${icon("right")}</a>`}
     <h3>Legal description</h3><p class="countyDescription">${esc(p.legal||"Unavailable")}</p>
     <small>${demo?"Fictional demonstration record.":`Maryland Open Data · ed4q-f8tm · Retrieved ${countyDate(status.refreshed)}.
       Land area and coordinates are for reference only.`}</small>
-    ${p.latitude&&p.longitude?`<a class="text countyLink" href="#map/${p.parcel_id}" data-close>${icon("map")}View on property map ${icon("right")}</a>`:""}
+    ${p.latitude&&p.longitude?`<a class="text countyLink" href="#map/${status.slug||countySlug()}/${p.parcel_id}" data-close>${icon("map")}View on property map ${icon("right")}</a>`:""}
     <h3>Company property</h3>
     ${p.company.length>1?"<p>Several properties use this tax account. Review each record before assigning documents.</p>":""}
-    ${linked||`<p>No company property has this Calvert tax account. Check for an existing record with a missing or different ID before adding.</p>
+    ${linked||`<p>No company property has this ${esc(status.short||"Maryland")} tax account. Check for an existing record with a missing or different ID before adding.</p>
        <button type="button" class="primary" data-county-add>${icon("plus")}Add to properties</button>`}
     </div>`,"drawer");
   const add=$("[data-county-add]",drawer);
@@ -91,7 +123,7 @@ function showCounty(p,status) {
       input("Confirmed subdivision (optional)","subdivision",{},"Enter a verified name",200)+
       "<p>Public directory refreshes will leave these details unchanged. Rescan registered folders to generate match suggestions.</p>",
       "Add property",async data=>{
-        const saved=await request("calvert/add",{account:p.parcel_id,refreshed:status.refreshed,subdivision:data.subdivision});
+        const saved=await request("calvert/add",{account:p.parcel_id,refreshed:status.refreshed,subdivision:data.subdivision,county:status.slug||countySlug()});
         drawer.close();
         location.hash="#property/"+saved.id;
         toast("Property added");
@@ -107,7 +139,10 @@ async function refreshCounty(current,params) {
   $("#results").classList.add("isLoading");
   $("#results").setAttribute("aria-busy","true");
   if(!$("#results").childElementCount) $("#results").innerHTML='<div class="loadingState" role="status"><span class="spinner" aria-hidden="true"></span>Loading county directory…</div>';
-  if(/^(?:05[- ]?)?\d{2}[- ]?\d{6}$/.test(params.get("q")||"")){
+  await loadCountyCatalog();
+  const slug=countySlug();
+  params.set("county", slug);
+  if(/^(?:\d{2}[- ]?)?\d{2}[- ]?\d{4,16}$/.test(params.get("q")||"")){
     params.set("account",params.get("q"));
     params.delete("q");
   }
@@ -129,8 +164,8 @@ async function refreshCounty(current,params) {
       results.innerHTML='<div class="empty"><h2>No matching accounts</h2><p>Try a shorter street name, lot number or full tax account.</p><button class="secondary" data-clear>Clear search</button></div>';
     }else{
       results.innerHTML=`<div class="empty"><span class="tile">${icon("map")}</span>
-        <h2>${data.status.running?"Preparing directory":"Find a property before your first project"}</h2>
-        <p>Public records stay separate from company files. Review each account before saving it to Properties.</p>
+        <h2>${data.status.running?"Preparing directory":"Download a Maryland county to search locally"}</h2>
+        <p>Pick any of the 24 Maryland jurisdictions. Public records stay separate from company files.</p>
         <a class="text" href="/demo/#calvert">Explore the sample directory ${icon("right")}</a></div>`;
     }
     const start=(page-1)*data.limit;

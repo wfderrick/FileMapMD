@@ -186,7 +186,7 @@ def run_trial(root, *, limit=1000, settings=None, progress=None, cancelled=None,
         _check_root(path)
         data = Path(skip_dir if skip_dir is not None else default_data_dir()).expanduser().resolve()
         if path.is_relative_to(data):
-            raise _InputError("Select a source outside the FileMap data folder.")
+            raise _InputError("Select a source outside the FileMapMD data folder.")
         scratch = scratch_dir()
         if scratch.is_relative_to(path):
             raise _InputError("Select a narrower source that excludes the system temporary folder.")
