@@ -20,7 +20,7 @@ function sourceForm(source) {
     '<p>Separate entries with commas. Enter extensions such as dwg, dxf, pdf. Folder names apply at every level.</p>'+
     recognitionFields(source)+
     '<div class="notice">'+(editing?"Rule changes affect future scans. Previously indexed files stay in the catalog.":
-      "FileMap will index filenames and paths in this folder and its subfolders. Originals stay in place.")+'</div>',
+      "FileMapMD will index filenames and paths in this folder and its subfolders. Originals stay in place.")+'</div>',
     editing?"Save settings":"Start indexing",async data=>{
       if(!editing) data.token=source.token;
       await request(editing?"sources/"+source.id+"/settings":"sources",data);
@@ -144,7 +144,7 @@ function updateCountySelection(body, target) {
 function openGroupAssignDialog(mode, groupKey, count) {
   const dlg=modal("Assign "+count+(count===1?" file":" files"),
     `<div class="detail">
-      <p>Link every unassigned file in <b>${esc(groupKey)}</b> to one property or county parcel. If you pick a county parcel not yet in Properties, FileMap creates it automatically.</p>
+      <p>Link every unassigned file in <b>${esc(groupKey)}</b> to one property or county parcel. If you pick a county parcel not yet in Properties, FileMapMD creates it automatically.</p>
       <div class="mapAssignBar"><input type="search" data-grp-q placeholder="Search properties or county parcels…" maxlength="160"></div>
       <div data-grp-list class="mapDocs"><p class="mapMuted">Type an address, subdivision, lot, or tax account…</p></div>
     </div>`);
@@ -291,7 +291,7 @@ async function sourcesPage() {
   const health=healthRoutes.includes(location.hash), pdf=location.hash==="#pdf";
   reviewPage=1;
   const server=location.hash==="#server", wf=location.hash==="#workflows";
-  document.title=(wf?"Workflows":server?"Server deployment":pdf?"PDF text":health?"Catalog health":pilot?"Pilot":review?"Match review":"Sources")+" · FileMap";
+  document.title=(wf?"Workflows":server?"Server deployment":pdf?"PDF text":health?"Catalog health":pilot?"Pilot":review?"Match review":"Sources")+" · FileMapMD";
   const page=$("#sourcesPage");
   page.onchange=null;
   const more=pilot||health||pdf||server||wf;

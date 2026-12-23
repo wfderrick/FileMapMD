@@ -4,34 +4,34 @@
 .sourceHead {margin:0 0 8px;justify-content:flex-end}
 @media(max-width:720px){.sourceHead{position:absolute;right:14px;margin:0}}
 .sourceHead>div {font-size:12px;color:var(--quiet)}
-.sourceHead button {background:white;border:1px solid var(--line)}
+.sourceHead button {background:var(--surface);border:1px solid var(--line)}
 .sourceTabs {gap:4px;border-bottom:none;margin-bottom:16px;flex-wrap:wrap}
 .sourceTabs a {font-size:13px;color:var(--quiet);border-bottom:none;font-weight:510;gap:6px;padding:0 10px;height:28px;border-radius:6px}
-.sourceTabs a[aria-current],.sourceTabs a:hover {color:var(--ink);background:#ececef;border-color:transparent}
-.sourceTabs span {font-size:11px;padding:1px 6px;background:#e4e4e8;border-radius:999px}
-.sourceTabs a[aria-current] span {background:#dcdce2}
+.sourceTabs a[aria-current],.sourceTabs a:hover {color:var(--ink);background:var(--raised);border-color:transparent}
+.sourceTabs span {font-size:11px;padding:1px 6px;background:var(--raised);border-radius:999px}
+.sourceTabs a[aria-current] span {background:#2A2E36}
 .manageMore {position:relative}
 .manageMore summary {list-style:none;height:28px;padding:0 10px;border-radius:6px;color:var(--quiet);font-size:13px;font-weight:510;display:flex;align-items:center;gap:4px;cursor:pointer}
 .manageMore summary svg {width:12px;height:12px}
 .manageMore summary::-webkit-details-marker {display:none}
-.manageMore[open] summary,.manageMore summary:hover,.manageMore summary[aria-current] {color:var(--ink);background:#ececef}
-.manageMenu {position:absolute;top:calc(100% + 4px);left:0;z-index:16;min-width:148px;padding:4px;background:white;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #08090a14;display:flex;flex-direction:column}
+.manageMore[open] summary,.manageMore summary:hover,.manageMore summary[aria-current] {color:var(--ink);background:var(--raised)}
+.manageMenu {position:absolute;top:calc(100% + 4px);left:0;z-index:16;min-width:148px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #08090a14;display:flex;flex-direction:column}
 .manageMenu a {display:flex;height:30px;padding:0 10px;border-radius:6px;color:var(--text);font-size:13px}
 .manageMenu a:hover,.manageMenu a[aria-current] {background:var(--page);color:var(--ink)}
 .scanCaption {margin:12px 0 14px;font-size:13px;color:var(--quiet)}
 .sourceGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-bottom:24px}
-.sourceCard,.reviewRows {background:white;border:1px solid var(--line);border-radius:8px;box-shadow:none;overflow:hidden}
+.sourceCard,.reviewRows {background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:none;overflow:hidden}
 .sourceCard {display:flex;flex-direction:column}
 .sourceTitle {padding:14px 16px 0;align-items:flex-start}
 .sourceInfo {flex:1;overflow-wrap:anywhere}
 .sourceInfo h3 {font-size:14px;letter-spacing:-.02em}
 .sourceInfo p {font-size:12px;margin-top:2px}
 .sourceCard .tile {flex:none}
-.state {display:flex;align-items:center;padding:2px 8px;border-radius:999px;background:#f1f1f3;color:#5c5f66;font-size:11px;font-weight:510;gap:6px}
+.state {display:flex;align-items:center;padding:2px 8px;border-radius:999px;background:var(--raised);color:var(--text);font-size:11px;font-weight:510;gap:6px}
 .state:before {content:"";display:block;width:6px;height:6px;border-radius:50%;background:currentColor}
-.state.idle {background:#eef6f1;color:#1f6b48}
-.state.offline,.state.error {background:#f7f1e8;color:#8a5a18}
-.state.running,.state.queued {background:#eef2f8;color:#3d5a86}
+.state.idle {background:#163026;color:#7dcea0}
+.state.offline,.state.error {background:#3A2E12;color:#F2B705}
+.state.running,.state.queued {background:#1c2838;color:#8fb4e0}
 .sourceCard dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;padding:12px 0;margin:12px 16px 0;border-block:1px solid var(--rule)}
 .sourceCard dd {font-size:16px;font-variant-numeric:tabular-nums;font-weight:590;letter-spacing:-.02em}
 .sourceCard dl .zero dd {color:var(--quiet);font-weight:510}
@@ -56,7 +56,7 @@
 .missing {color:#9f421a}
 .serverIntro,.serverChecks>div {display:flex;align-items:center;gap:16px;justify-content:space-between}
 .serverIntro {margin:8px 0 16px;flex-wrap:wrap}
-.serverChecks {background:white;border:1px solid var(--line);border-radius:8px}
+.serverChecks {background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .serverChecks>div {padding:14px 16px}
 .serverChecks>div+div {border-top:1px solid var(--line)}
 .serverChecks h3,.serverNext h3 {font-size:13px;margin:0}

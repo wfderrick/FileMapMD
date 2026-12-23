@@ -63,7 +63,7 @@ OVERLAY_LAYERS = {
         "MD protected lands & easements",
     ),
 }
-ALL_JURSCODES = "'CALV','ANNE','PRIN','CHAR','STMA'"
+ALL_JURSCODES = ",".join(f"'{info['jurscode']}'" for info in maryland.COUNTIES.values())
 _JUR_TO_SLUG = {info["jurscode"]: slug for slug, info in maryland.COUNTIES.items()}
 _CODE_TO_SLUG = {info["code"]: slug for slug, info in maryland.COUNTIES.items()}
 TILE_LAYERS = {
@@ -996,7 +996,7 @@ def _fetch_parcels(params: dict) -> list[dict]:
         "f": "geojson",
     })
     req = Request(PARCEL_QUERY_URL + "?" + query, headers={
-        "User-Agent": "FileMap/0.9 (local civil engineering catalog)",
+        "User-Agent": "FileMapMD/0.9 (local civil engineering catalog)",
         "Accept": "application/json",
     })
     try:
@@ -1041,7 +1041,7 @@ def _sample_lot_polygon(rec: dict):
 
 def _fetch_tile(url: str, magic: bytes, *, max_bytes: int = MAX_TILE_BYTES, timeout: float = 10.0, retries: int = 1) -> bytes:
     req = Request(url, headers={
-        "User-Agent": "FileMap/0.9 (local civil engineering catalog)",
+        "User-Agent": "FileMapMD/0.9 (local civil engineering catalog)",
         "Accept": "image/png,image/jpeg,*/*;q=0.5",
     })
     last_exc = None

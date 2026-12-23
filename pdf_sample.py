@@ -1,4 +1,4 @@
-"""Fictional two-page FileMap demo. Only the field report needs OCR."""
+"""Fictional two-page FileMapMD demo. Only the field report needs OCR."""
 
 from contextlib import closing
 import zlib

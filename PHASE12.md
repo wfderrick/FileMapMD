@@ -2,11 +2,11 @@
 
 ## Try it in the sample library
 
-1. Start FileMap and open [sample property 1](http://127.0.0.1:8765/demo/#property/1). Choose **Prior work near this lot**. The project groups span drives and folders. Each group belongs to one company property and project number. Unnumbered files are kept together for review.
+1. Start FileMapMD and open [sample property 1](http://127.0.0.1:8765/demo/#property/1). Choose **Prior work near this lot**. The project groups span drives and folders. Each group belongs to one company property and project number. Unnumbered files are kept together for review.
 2. Expand a project. Look for the survey or plat, house location, site plan, permit PDF and DWG or DXF. Choose **Edit checklist** to select what the job actually calls for. Removing an expectation has no effect on the source files. Restore defaults at any time.
 3. Open a file and compare its revision, date and source with the issue record. Use **Confirm issue** only for a version known to have been issued. The checklist links directly to the document when one available issue matches. Multiple confirmations for the same deliverable prompt a review.
 4. Expand **File relationships**. Compare a PDF and drawing, confirm a suggestion or choose a file manually. **Unlink** removes the association. For a drawing, open **Details** and use **Inspect drawing** to refresh reference information when the optional reader is installed.
-5. Choose **Nearby**, then try 1 mile. Open a neighboring job and check its property and assignment evidence before following a drawing path. The sample map uses fictional points to demonstrate the workflow. Changes in the sample library disappear when FileMap stops.
+5. Choose **Nearby**, then try 1 mile. Open a neighboring job and check its property and assignment evidence before following a drawing path. The sample map uses fictional points to demonstrate the workflow. Changes in the sample library disappear when FileMapMD stops.
 
 ## What the counts mean
 

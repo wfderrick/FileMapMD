@@ -1,4 +1,4 @@
-"""Local-only HTTP interface to FileMap. Run with python app.py --open."""
+"""Local-only HTTP interface to FileMapMD. Run with python app.py --open."""
 import argparse
 import gzip
 import json
@@ -202,7 +202,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "FileMap"
+    server_version = "FileMapMD"
 
     def log_request(self, *args):
         # Searches and file details do not belong in console logs.
@@ -254,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             host = self.headers.get("Host")
             if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
-                raise AppError("Open FileMap using its local address.", 403)
+                raise AppError("Open FileMapMD using its local address.", 403)
             if self.headers.get("Origin", "http://" + host) != "http://" + host:
                 raise AppError("Only local requests are allowed.", 403)
             if self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
@@ -291,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
             self.fail("File or database error. Check local permissions and available storage.", 500)
         except Exception:
             traceback.print_exc()
-            self.fail("Unexpected error. Check the FileMap window for details.", 500)
+            self.fail("Unexpected error. Check the FileMapMD window for details.", 500)
 
     def fail(self, message, status):
         self.close_connection = True
@@ -321,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise AppError("This report has expired. Refresh the pilot page.", 404)
             data = json.dumps(report, indent=2).encode("ascii")
             stamp = report["finished_at"][:19].replace(":", "-")
-            name = f'filemap-{report["mode"]}-{stamp}.json'
+            name = f'filemapmd-{report["mode"]}-{stamp}.json'
             self.headers_for(200, "application/json; charset=utf-8", len(data))
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.end_headers()
@@ -332,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/deployment/guide":
             data = (STATIC.parent / "DEPLOYMENT.md").read_bytes()
             self.headers_for(200, "text/plain; charset=utf-8", len(data))
-            self.send_header("Content-Disposition", 'attachment; filename="FileMap-deployment.md"')
+            self.send_header("Content-Disposition", 'attachment; filename="FileMapMD-deployment.md"')
             self.end_headers()
             self.wfile.write(data)
         elif path == "/api/sources":
@@ -346,7 +346,11 @@ class Handler(BaseHTTPRequestHandler):
         elif match := re.fullmatch(r"/api/documents/([1-9]\d{0,17})/cad", path):
             self.json(cad_tools.detail(db, int(match[1])))
         elif path in ("/api/calvert/directory", "/api/calvert/status"):
-            directory = self.server.directory if db is self.server.library else self.server.sample_directory
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            slug = (params.get("county") or "calvert").strip().lower()
+            if slug not in maryland.COUNTIES:
+                raise AppError("Unknown Maryland county.")
+            directory = hub.get(slug)
             self.json(directory.status() if path.endswith("/status") else directory.search(params))
         elif path == "/api/prior-work":
             service = self.server.map if db is self.server.library else self.server.sample_map
@@ -368,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/subdivision-aliases":
             self.json(workflows.list_subdivision_aliases(db))
         elif match := re.fullmatch(r"/api/export/(documents|properties|property/([1-9]\d{0,17}))\.csv", path):
-            name = "filemap-" + match[1].replace("/", "-")
+            name = "filemapmd-" + match[1].replace("/", "-")
             with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024) as output:
                 if match[2]:
                     count = workflows.export_property_history_csv(db, int(match[2]), output=output)
@@ -481,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             except AppError as exc:
                 if self.headers.get("Sec-Fetch-Dest") != "document":
                     raise
-                page = ("<!doctype html><meta charset=utf-8><title>FileMap | File unavailable</title>"
+                page = ("<!doctype html><meta charset=utf-8><title>FileMapMD | File unavailable</title>"
                         "<link rel=stylesheet href=/style.css><main class=wrap><section class=empty>"
                         "<h2>File unavailable</h2><p>" + html.escape(str(exc)) +
                         "</p><a class=secondary href='/'>Return to library</a></section></main>").encode()
@@ -552,7 +556,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise AppError("Open the sample library to try the example PDF.", 403)
             self.json(self.server.add_sample_pdf())
         elif path in ("/api/calvert/refresh", "/api/calvert/cancel", "/api/calvert/add"):
-            directory = self.server.directory if db is self.server.library else self.server.sample_directory
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            county_slug = (meta.get("county") or "calvert").strip().lower()
+            if county_slug not in maryland.COUNTIES:
+                raise AppError("Unknown Maryland county.")
+            directory = hub.get(county_slug)
             if path.endswith("/refresh"):
                 if (self.server.map if db is self.server.library else self.server.sample_map).offline:
                     raise AppError("Switch off cache-only mode before refreshing county data.", 409)
@@ -561,11 +569,7 @@ class Handler(BaseHTTPRequestHandler):
                 directory.stop.set()
                 self.json(directory.status())
             else:
-                hub = self.server.counties if db is self.server.library else self.server.sample_counties
-                county_slug = meta.get("county") or "calvert"
-                if county_slug not in maryland.COUNTIES:
-                    raise AppError("Unknown Maryland county.")
-                self.json(hub.get(county_slug).adopt(meta), 201)
+                self.json(directory.adopt(meta), 201)
         elif path == "/api/saved-searches":
             self.json(workflows.create_saved_search(db, meta), 201)
         elif match := re.fullmatch(r"/api/saved-searches/([1-9]\d{0,17})/(pin|delete)", path):
@@ -710,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run FileMap on this computer only.")
+    parser = argparse.ArgumentParser(description="Run FileMapMD on this computer only.")
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open", action="store_true", help="open the browser on startup")
@@ -720,18 +724,18 @@ def main():
     try:
         with Server(args.data_dir, args.port, worker=not args.external_worker) as server:
             address = f"http://127.0.0.1:{server.server_port}/"
-            print(f"FileMap     {address}\nLibrary     {server.library.data_dir}\n"
+            print(f"FileMapMD   {address}\nLibrary     {server.library.data_dir}\n"
                   "Keep this window open. Press Ctrl+C to stop.", flush=True)
             if args.open:
                 webbrowser.open(address)
             server.serve_forever()
     except KeyboardInterrupt:
-        print("\nFileMap stopped.")
+        print("\nFileMapMD stopped.")
     except (OSError, sqlite3.Error, AppError) as exc:
         if isinstance(exc, OSError) and exc.errno in (98, 48, 10048):
-            sys.exit(f"Port {args.port} is occupied. If FileMap is already running, open "
+            sys.exit(f"Port {args.port} is occupied. If FileMapMD is already running, open "
                      f"http://127.0.0.1:{args.port}/ or start it on another port with --port.")
-        sys.exit(f"Couldn't start FileMap. {exc}")
+        sys.exit(f"Couldn't start FileMapMD. {exc}")
 
 
 if __name__ == "__main__":

@@ -210,9 +210,7 @@ async function workflowsPage(page) {
           <input name="canonical" placeholder="Full subdivision name (e.g. Chesapeake Ranch Estates)" maxlength="200" required>
           <select name="county_slug" aria-label="Limit alias to county">
             <option value="">All counties</option>
-            <option value="calvert">Calvert</option><option value="anne-arundel">Anne Arundel</option>
-            <option value="prince-georges">Prince George’s</option><option value="charles">Charles</option>
-            <option value="st-marys">St. Mary’s</option>
+            ${[["allegany","Allegany"],["anne-arundel","Anne Arundel"],["baltimore-county","Baltimore County"],["baltimore-city","Baltimore City"],["calvert","Calvert"],["caroline","Caroline"],["carroll","Carroll"],["cecil","Cecil"],["charles","Charles"],["dorchester","Dorchester"],["frederick","Frederick"],["garrett","Garrett"],["harford","Harford"],["howard","Howard"],["kent","Kent"],["montgomery","Montgomery"],["prince-georges","Prince George's"],["queen-annes","Queen Anne's"],["st-marys","St. Mary's"],["somerset","Somerset"],["talbot","Talbot"],["washington","Washington"],["wicomico","Wicomico"],["worcester","Worcester"]].map(([slug,name])=>`<option value="${slug}">${name}</option>`).join("")}
           </select>
           <button class="secondary" type="submit">Preview alias</button>
         </form>

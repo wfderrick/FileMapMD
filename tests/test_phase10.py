@@ -45,7 +45,9 @@ class SubdivisionAndCountyTests(unittest.TestCase):
             self.addCleanup(hub.close)
             statuses = hub.statuses()
             slugs = {s["slug"] for s in statuses}
-            self.assertEqual(slugs, {"calvert", "anne-arundel", "prince-georges", "charles", "st-marys"})
+            self.assertEqual(len(slugs), 24)
+            self.assertTrue({"calvert", "anne-arundel", "prince-georges", "charles", "st-marys",
+                             "montgomery", "baltimore-city", "baltimore-county", "allegany"} <= slugs)
             self.assertTrue(all(not s["downloaded"] for s in statuses))
 
             # Normalize Anne Arundel longer account cleanly
@@ -285,7 +287,7 @@ class Phase10HttpTests(unittest.TestCase):
         for asset in ("/workflows.js", "/workflows.css"):
             self.req(asset)
         _, raw_c = self.req("/api/counties")
-        self.assertEqual(len(json.loads(raw_c)["items"]), 5)
+        self.assertEqual(len(json.loads(raw_c)["items"]), 24)
         self.req("/api/saved-searches", {"name": "Live Search", "scope": "documents"}, status=201)
         _, raw_demo = self.req("/demo/api/saved-searches")
         self.assertEqual(json.loads(raw_demo)["items"], [])

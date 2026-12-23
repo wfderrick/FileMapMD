@@ -47,7 +47,7 @@ async function exercise(role) {
       {...plan,selected:true}, {...pdf,selected:true}, {...neighbor,selected:false,distanceFt:360}
     ]});
     if (path === "export") return {ok:true, status:200, headers:{get:key => key==="Content-Type"?
-      "text/csv; charset=utf-8":"attachment; filename=filemap-window-1-3-rows.csv"},blob:async ()=>new win.Blob()};
+      "text/csv; charset=utf-8":"attachment; filename=filemapmd-window-1-3-rows.csv"},blob:async ()=>new win.Blob()};
     return {ok:true, status:204};
   };
   try {
@@ -68,7 +68,7 @@ async function exercise(role) {
     await click("#recordMap .place:last-child");
     assert.equal(one("#recordMap .place:last-child").getAttribute("aria-pressed"),"true");
     await click("#exportCsv");
-    assert.equal(download,"filemap-window-1-3-rows.csv");
+    assert.equal(download,"filemapmd-window-1-3-rows.csv");
     assert.equal(requests.at(-1).body.project,canProject);
     await click(".preview");
     assert.deepEqual(requests.at(-1).body,{id:testId});

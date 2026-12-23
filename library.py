@@ -1,4 +1,4 @@
-"""FileMap's local catalog. Stored copies are immutable, linked files stay in place."""
+"""FileMapMD's local catalog. Stored copies are immutable, linked files stay in place."""
 from __future__ import annotations
 
 import datetime as dt
@@ -232,7 +232,7 @@ class Library:
         self.database = self.data_dir / "library.sqlite3"
         with self.connection() as conn:
             if conn.execute("PRAGMA user_version").fetchone()[0] > 5:
-                raise AppError("This library requires a newer version of FileMap.")
+                raise AppError("This library requires a newer version of FileMapMD.")
             conn.execute("PRAGMA journal_mode=WAL")
             from organization import ADDITIONS
             conn.executescript("BEGIN IMMEDIATE;\n" + full_schema())

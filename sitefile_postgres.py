@@ -1,4 +1,4 @@
-"""Optional PostgreSQL storage for FileMap, including a read-only SQLite importer."""
+"""Optional PostgreSQL storage for FileMapMD, including a read-only SQLite importer."""
 import argparse
 from contextlib import closing, contextmanager
 from decimal import Decimal
@@ -137,7 +137,7 @@ class PostgresLibrary(Library):
 
     def __init__(self, data_dir, dsn, *, schema="sitefile"):
         if not dsn or not IDENTIFIER.fullmatch(schema):
-            raise AppError("Configure a PostgreSQL database and a valid FileMap schema.")
+            raise AppError("Configure a PostgreSQL database and a valid FileMapMD schema.")
         self.data_dir = Path(data_dir).expanduser().resolve()
         self.files = self.data_dir / "files"
         self.files.mkdir(parents=True, exist_ok=True)
@@ -202,7 +202,7 @@ def migrate(data_dir, dsn, *, schema="sitefile"):
         src.execute("BEGIN")
         tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {"properties", "documents", "versions", *SEARCH_TABLES}.issubset(tables):
-            raise AppError("Source is missing required FileMap tables.")
+            raise AppError("Source is missing required FileMapMD tables.")
         if src.execute("PRAGMA quick_check").fetchone()[0] != "ok" or src.execute("PRAGMA foreign_key_check").fetchone():
             raise AppError("Source integrity check failed. Verify the SQLite backup before retrying.")
         db = PostgresLibrary(data_dir, dsn, schema=schema)
@@ -228,7 +228,7 @@ def migrate(data_dir, dsn, *, schema="sitefile"):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Copy FileMap's SQLite catalog to empty PostgreSQL tables.")
+    parser = argparse.ArgumentParser(description="Copy FileMapMD's SQLite catalog to empty PostgreSQL tables.")
     parser.add_argument("operation", choices=["migrate"])
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     args = parser.parse_args()

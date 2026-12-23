@@ -17,13 +17,14 @@ public sealed class Commands
 {
     static PaletteSet palette;
 
+    [CommandMethod("FILEMAPMD", CommandFlags.Session)]
     [CommandMethod("FILEMAP", CommandFlags.Session)]
     [CommandMethod("SITEFILE", CommandFlags.Session)]
     public void Show()
     {
         if (palette == null)
         {
-            palette = new PaletteSet("FileMap", new Guid("DA113AD1-925B-4FE9-925A-70433540D407"))
+            palette = new PaletteSet("FileMapMD", new Guid("DA113AD1-925B-4FE9-925A-70433540D407"))
             {
                 MinimumSize = new Size(320, 360), Size = new Size(430, 580),
                 Style = PaletteSetStyles.ShowCloseButton | PaletteSetStyles.ShowAutoHideButton
@@ -58,6 +59,7 @@ public sealed class Commands
         return ("", null);
     }
 
+    [CommandMethod("FILEMAPMDCHECK", CommandFlags.Modal)]
     [CommandMethod("FILEMAPCHECK", CommandFlags.Modal)]
     [CommandMethod("SITEFILECHECK", CommandFlags.Modal)]
     public void Check()
@@ -70,7 +72,7 @@ public sealed class Commands
         {
             using var tx = doc.Database.TransactionManager.StartOpenCloseTransaction();
             var blocks = (BlockTable)tx.GetObject(doc.Database.BlockTableId, OpenMode.ForRead);
-            editor.WriteMessage("\nFileMap drawing check • " + doc.Name);
+            editor.WriteMessage("\nFileMapMD drawing check • " + doc.Name);
             foreach (ObjectId id in blocks)
             {
                 var rec = (BlockTableRecord)tx.GetObject(id, OpenMode.ForRead);
@@ -110,7 +112,7 @@ public sealed class Commands
         }
         catch (System.Exception)
         {
-            editor.WriteMessage("\nFileMap could not finish checking this drawing. Review it in Prospector.");
+            editor.WriteMessage("\nFileMapMD could not finish checking this drawing. Review it in Prospector.");
         }
     }
 }
@@ -119,7 +121,7 @@ internal sealed class SearchPanel : UserControl
 {
     readonly TextBox query = new() { PlaceholderText = "Address, job, sheet, filename…", MaxLength = 300 };
     readonly ListBox results = new() { IntegralHeight = false, HorizontalScrollbar = true };
-    readonly Label status = new() { Text = "Search the local FileMap operator console.", AutoEllipsis = true };
+    readonly Label status = new() { Text = "Search the local FileMapMD operator console.", AutoEllipsis = true };
     readonly TextBox details = new() { ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical };
     readonly Button find = new() { Text = "Search drawings" };
     readonly Button open = new() { Text = "Open original read-only", Enabled = false };
@@ -162,7 +164,7 @@ internal sealed class SearchPanel : UserControl
             status.Text = response.Total > 60 ? $"First 60 of {response.Total}. Narrow your search." :
                 $"{response.Total} linked drawings";
         }
-        catch (System.Exception) { status.Text = "Start FileMap on this PC on port 8765."; }
+        catch (System.Exception) { status.Text = "Start FileMapMD on this PC on port 8765."; }
         finally { find.Enabled = true; }
     }
 
@@ -173,10 +175,10 @@ internal sealed class SearchPanel : UserControl
         try
         {
             var file = await Catalog.GetOriginal(d);
-            if (MessageBox.Show(this, "Open this original read-only?\n\n" + file, "FileMap",
+            if (MessageBox.Show(this, "Open this original read-only?\n\n" + file, "FileMapMD",
                 MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             Host.DocumentManager.Open(file, true);
-            status.Text = "Use FILEMAPCHECK to review references.";
+            status.Text = "Use FILEMAPMDCHECK to review references.";
         }
         catch (System.Exception) { status.Text = "Cannot open. Check the source, rescan and search again."; }
         finally { find.Enabled = open.Enabled = results.Enabled = true; }

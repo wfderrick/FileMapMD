@@ -2,6 +2,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const demo = location.pathname === "/demo/";
+let selectedCounty = "calvert";
 const apiBase = location.pathname + "api/";
 const paths = {
   server:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1"/>',
@@ -73,7 +74,7 @@ async function request(path, obj, file) {
   }
   let res;
   try { res=await fetch(apiBase+path, init); }
-  catch { throw new Error("Cannot reach FileMap. Check the server and try again."); }
+  catch { throw new Error("Cannot reach FileMapMD. Check the server and try again."); }
   const result = await res.json();
   if (!res.ok) throw new Error(result.error || "Unable to complete request.");
   return result;
@@ -143,7 +144,7 @@ async function refresh() {
     }
     const start=(data.page-1)*data.limit;
     $("#count").textContent=data.total ? (data.total>data.limit?(start+1)+"–"+(start+data.items.length)+" of ":"")+plural(data.total,propMode()?"property":"document") : "";
-    if(section==="properties"&&!demo)$("#count").innerHTML+=(data.total?" · ":"")+'<a class="text" href="#calvert">County directory</a>';
+    if(section==="properties"&&!demo)$("#count").innerHTML+=(data.total?" · ":"")+'<a class="text" href="#county/'+selectedCounty+'">County directory</a>';
     $("#pager").innerHTML=data.total<=data.limit?"":'<button class="secondary" data-page="-1" '+(page===1?"disabled":"")+'>'+icon("left")+'Previous</button><button class="secondary" data-page="1" '+(page*data.limit>=data.total?"disabled":"")+'>Next'+icon("right")+'</button>';
   } catch(e) {if(current===requestId) renderError(e);}
   finally {
@@ -228,7 +229,10 @@ async function route() {
   clearTimeout(sourceTimer);
   if(typeof countyTimer!=="undefined")clearTimeout(countyTimer);
   if(typeof mapDestroy==="function")mapDestroy();
-  const directory=location.hash.match(/^#calvert(?:\/(\d{2}-\d{6}))?$/);
+  const directory=location.hash.match(/^#(?:calvert|county(?:\/([a-z-]{3,20}))?)(?:\/(\d{2}-\d{4,18}))?$/);
+  if(directory){
+    selectedCounty = location.hash.startsWith("#calvert") ? "calvert" : (directory[1] || selectedCounty || "calvert");
+  }
   const mapMatch=(location.hash===""||location.hash==="#")?["","",""]:location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-\d{4,18}))?$/);
   const showPropertyTabs=!!directory||location.hash==="#properties";
   $("#propertyTabs").hidden=!showPropertyTabs;
@@ -236,7 +240,9 @@ async function route() {
   $("#mapContainer").hidden=!mapMatch;
   $("#results").hidden=!!mapMatch;
   $("footer").hidden=!!mapMatch;
-  $$("#propertyTabs a").forEach(a=>a.hash===(directory?"#calvert":"#properties")?
+  const countyTab=$("#propertyTabs a[href^='#county'], #propertyTabs a[href='#calvert']");
+  if(countyTab) countyTab.hash="#county/"+selectedCounty;
+  $$("#propertyTabs a").forEach(a=>a.hash===(directory?"#county/"+selectedCounty:"#properties")?
     a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
   const onSources = ["#sources","#review","#pilot","#pdf","#server","#workflows",...healthRoutes].includes(location.hash);
   $("#sourcesPage").hidden=!onSources;
@@ -282,29 +288,29 @@ async function route() {
   });
   $("#add").innerHTML=icon("plus")+(propMode()?"Add property":"Add files");
   if(mapMatch){
-    document.title="Property map · FileMap"+(demo?" sample":"");
+    document.title="Property map · FileMapMD"+(demo?" sample":"");
     $("#heading").textContent="Map";
     $("#add").hidden=true;
     $("#controls").hidden=true;
     window.scrollTo(0,0);
     if(typeof mapPage!=="function"){
-      $("#mapContainer").innerHTML='<div class="empty"><h2>Restart FileMap to enable the property map.</h2></div>';
+      $("#mapContainer").innerHTML='<div class="empty"><h2>Restart FileMapMD to enable the property map.</h2></div>';
       return;
     }
     return mapPage($("#mapContainer"),mapMatch[2]||"",mapMatch[1]||(mapMatch[2]?"calvert":""));
   }
   if(directory){
     $("#heading").textContent="County directory";
-    document.title="County directory · FileMap";
+    document.title="County directory · FileMapMD";
     $("#search").placeholder="Search address, tax account, lot, plat or legal description";
-    $("#search").value=directory[1]||"";
+    $("#search").value=directory[2]||"";
     $("#add").hidden=true;
     $("#controls").hidden=true;
     $("#countyStatus").textContent="";
     $("#results").textContent="";
     window.scrollTo(0,0);
     if(typeof refreshCounty!=="function"){
-      renderError(new Error("Restart FileMap to enable the county directory."));
+      renderError(new Error("Restart FileMapMD to enable the county directory."));
       return;
     }
     return refresh();
@@ -316,7 +322,7 @@ async function route() {
     $("#heading").textContent="Drawings";
     $("#search").placeholder="Search drawings by project, address, layer or sheet";
     if(typeof cadHub==="function")cadHub($("#property"));
-    else $("#property").textContent="Restart FileMap to enable Civil 3D tools.";
+    else $("#property").textContent="Restart FileMapMD to enable Civil 3D tools.";
   }
   if (match) {
     try {
@@ -347,7 +353,7 @@ async function route() {
     $("#pager").replaceChildren();
     return;
   }
-  document.title=$("#heading").textContent+" · FileMap"+(demo?" sample":"");
+  document.title=$("#heading").textContent+" · FileMapMD"+(demo?" sample":"");
   if(typeof loadSavedSearchBar==="function")loadSavedSearchBar($("#savedBar"),section);
   window.scrollTo(0,0);
   await refresh();
@@ -626,7 +632,7 @@ function showDocument(d, hit) {
 function help() {
   const linkHelp='<h3>Link a project folder</h3><p>In the local library, choose <b>Add files</b>, then <b>Link a folder</b>. Preview the files, optionally assign a property, and confirm. The repository also includes a <b>Link Folder.cmd</b> shortcut.</p>'+
     '<p>Linked files stay in their original folders. Keep the source drive connected and repeat the scan after files change. The folder tool always works with your local library.</p>';
-  modal("Library help",'<div class="detail helpText">'+'<h3>Scan shared folders</h3><p>Open <b>Sources → Pilot</b> to measure two trial scans in a temporary catalog. Use <b>Sources</b> to register folders, set recognition rules, and schedule repeat scans. Open <b>Health</b> to check coverage, possible duplicates and revision groups. In <b>Match review</b>, assign files to suggested properties or dismiss a suggestion. Use a UNC path for shared Civil 3D projects.</p><h3>Search Calvert County</h3><p>Open <a href="#calvert" class="text">Calvert County directory</a> under Properties. Find public records by address, tax account or legal description and review them before adding to company properties.</p><h3>Find a document</h3><p>Search by address, parcel ID, project number, filename, owner, or notes. Combine words like <b>Willow site</b>. Press <kbd>/</kbd> to search. Use <a class="text" href="#pdf">Sources → PDF text</a> to index approved PDFs, including scanned pages. Search results show the matching page. Check OCR against the original before using a value. Under <a class="text" href="#cad">Civil 3D drawings</a>, inspect a DWG or DXF to preview its linework and search its text, layers and block attributes.</p>'+
+  modal("Library help",'<div class="detail helpText">'+'<h3>Scan shared folders</h3><p>Open <b>Sources → Pilot</b> to measure two trial scans in a temporary catalog. Use <b>Sources</b> to register folders, set recognition rules, and schedule repeat scans. Open <b>Health</b> to check coverage, possible duplicates and revision groups. In <b>Match review</b>, assign files to suggested properties or dismiss a suggestion. Use a UNC path for shared Civil 3D projects.</p><h3>Search Maryland counties</h3><p>Open <a href="#county/calvert" class="text">County directory</a> under Properties. Pick any of the 24 Maryland jurisdictions, download its public records, then find accounts by address, tax ID or legal description before adding them to company properties.</p><h3>Find a document</h3><p>Search by address, parcel ID, project number, filename, owner, or notes. Combine words like <b>Willow site</b>. Press <kbd>/</kbd> to search. Use <a class="text" href="#pdf">Sources → PDF text</a> to index approved PDFs, including scanned pages. Search results show the matching page. Check OCR against the original before using a value. Under <a class="text" href="#cad">Civil 3D drawings</a>, inspect a DWG or DXF to preview its linework and search its text, layers and block attributes.</p>'+
     '<h3>Prior work near this lot</h3><p>Open a property or select a parcel on the map, then choose <b>Prior work near this lot</b>. Compare projects on this property with nearby jobs. Open a project to review expected files, confirm issued revisions and link drawings to plan sets.</p>'+
     '<h3>Store a copy</h3><p>Choose <b>Add files</b> to upload one or more files. You can create a property as you go. Open a document to edit its details or add a revision. For CAD drawings with external references, link the project folder or upload a ZIP of the complete package.</p>'+
     linkHelp+'<h3>Local storage</h3><p>Back up the whole library data folder with the server stopped. Keep separate backups of linked originals.</p>'+
@@ -710,7 +716,7 @@ function linkFolder(parent) {
   if (demo) return;
   formDialog("Link a project folder",
     '<p>Search existing drawings and documents without copying them. Choose a folder on this computer or a connected drive. You can review the scan before saving.</p>'+
-    '<div class="notice">FileMap will include subfolders. Select only project folders that you want in this local library. Original files must stay accessible.</div>',
+    '<div class="notice">FileMapMD will include subfolders. Select only project folders that you want in this local library. Original files must stay accessible.</div>',
     "Choose folder",async (_,button)=>{
       button.textContent="Selecting and scanning…";
       const preview=await request("folders/preview",{});
@@ -737,7 +743,7 @@ function reviewFolder(preview,parent) {
       const message=plural(result.created,"new link")+" · "+result.updated+" updated · "+result.unchanged+" unchanged";
       if (result.errors) {
         modal("Scan completed with errors",'<div class="detail"><h3>'+message+'</h3><p>'+plural(result.errors,"error")+
-          '. Check the FileMap console for paths. Correct any access issues and repeat the scan.</p></div>');
+          '. Check the FileMapMD console for paths. Correct any access issues and repeat the scan.</p></div>');
       } else toast(message);
     });
   const getId=preview.eligible?propertyPicker(el,property):null;

@@ -1,17 +1,17 @@
 <p align="center">
-  <img src="static/logo.svg" alt="FileMap" width="72" height="72">
+  <img src="static/logo.svg" alt="FileMapMD" width="72" height="72">
 </p>
 
-# FileMap
+# FileMapMD
 
-FileMap catalogs engineering files across project folders and Windows network shares. Existing Civil 3D drawings and their external references stay together. Run the local operator console with SQLite and Python, or use PostgreSQL with a background worker and a separate Windows staff search site.
+FileMapMD catalogs engineering files across project folders and Windows network shares. Existing Civil 3D drawings and their external references stay together. Run the local operator console with SQLite and Python, or use PostgreSQL with a background worker and a separate Windows staff search site.
 
 **Start with a small test project.** The local console has full catalog access. Keep it on a trusted administration machine. Everyday staff steps, pilot setup, and the full Windows Server installation are in this README. Specialized notes remain in [ORGANIZATION.md](ORGANIZATION.md), [PILOT.md](PILOT.md), [NETWORK.md](NETWORK.md), [POSTGRES.md](POSTGRES.md), [staff/README.md](staff/README.md), and [CALVERT.md](CALVERT.md).
 
-This README is the main guide for **FileMap**, the company catalog for engineering project files. It is written for two groups at once:
+This README is the main guide for **FileMapMD**, the company catalog for engineering project files. It is written for two groups at once:
 
 - **Office staff** — engineers, project managers, surveyors, drafters, and office or admin staff — who need to find a property, open a drawing, or review a job.
-- **Whoever installs and maintains FileMap** — a tech-savvy staff member or IT administrator — who needs exact commands, paths, and server settings.
+- **Whoever installs and maintains FileMapMD** — a tech-savvy staff member or IT administrator — who needs exact commands, paths, and server settings.
 
 Everyday steps use plain language. Technical details stay in the installation, server, and troubleshooting sections so they are easy to find.
 
@@ -21,7 +21,7 @@ This guide matches the current operator console: **Map**, **Properties**, **File
 
 ## Contents
 
-1. [What FileMap is (in plain English)](#1-what-filemap-is-in-plain-english)
+1. [What FileMapMD is (in plain English)](#1-what-filemapmd-is-in-plain-english)
 2. [Everyday user guide (for staff)](#2-everyday-user-guide-for-staff)
 3. [Quick-start and pilot installation (single Windows PC)](#3-quick-start-and-pilot-installation-single-windows-pc)
 4. [Full office / server installation](#4-full-office--server-installation-windows-server--multi-tb-smb-shares)
@@ -32,27 +32,29 @@ This guide matches the current operator console: **Map**, **Properties**, **File
 9. [Development](#9-development)
 
 
-**Upgrading from Sitefile.** FileMap is the new name for this catalog. Existing `SITEFILE_*` environment variables, the `Start Sitefile.cmd` launcher, scheduled task names such as `Sitefile-Worker`, the PostgreSQL `sitefile` schema, and internal modules such as `sitefile_postgres.py` continue to work. New setups should use `FILEMAP_*` variables and **Start FileMap.cmd**. If both names are set, the `FILEMAP_*` value wins.
+**Upgrading from FileMap or Sitefile.** FileMapMD is the Maryland-focused name for this catalog. Existing `FILEMAP_*` and `SITEFILE_*` environment variables, the `Start FileMap.cmd` and `Start Sitefile.cmd` launchers, scheduled task names such as `Sitefile-Worker`, the PostgreSQL `sitefile` schema, and internal modules such as `sitefile_postgres.py` continue to work. New setups should use `FILEMAPMD_*` variables and **Start FileMapMD.cmd**. If more than one name is set, `FILEMAPMD_*` wins, then `FILEMAP_*`, then `SITEFILE_*`.
+
+The operator console uses a dark appearance by default, with Maryland flag gold and red accents. Property data can be downloaded for all 24 Maryland jurisdictions: the 23 counties plus Baltimore City.
 
 ---
 
-## 1. What FileMap is (in plain English)
+## 1. What FileMapMD is (in plain English)
 
-FileMap is a **search catalog** for the project files your firm already keeps on Windows shared drives. It does **not** replace File Explorer, Civil 3D, or the shared drives.
+FileMapMD is a **search catalog** for the project files your firm already keeps on Windows shared drives. It does **not** replace File Explorer, Civil 3D, or the shared drives.
 
 Think of it as a card catalog in a library:
 
 - The **original drawings, PDFs, surveys, and reports stay in their folders**.
-- FileMap writes a **card** for each file: name, folder path, size, date, project number, property, and (when you ask) searchable PDF text or drawing notes.
+- FileMapMD writes a **card** for each file: name, folder path, size, date, project number, property, and (when you ask) searchable PDF text or drawing notes.
 - When you find a file, you open the **original** from its project folder. For CAD work, that keeps external references together.
 
-FileMap **does not move, rename, copy over, or edit** the original project files during indexing. Linked drawings stay live references. If a linked file later changes size or date, FileMap asks you to rescan before treating the old record as current.
+FileMapMD **does not move, rename, copy over, or edit** the original project files during indexing. Linked drawings stay live references. If a linked file later changes size or date, FileMapMD asks you to rescan before treating the old record as current.
 
-### Two ways people use FileMap
+### Two ways people use FileMapMD
 
 | Who | What they open | What they can do |
 | --- | --- | --- |
-| **Operator / administrator** | The local console at [http://127.0.0.1:8765/](http://127.0.0.1:8765/) after **Start FileMap.cmd** | Full catalog: add sources, match files to properties, import Ajera job sheets, inspect drawings, run pilots |
+| **Operator / administrator** | The local console at [http://127.0.0.1:8765/](http://127.0.0.1:8765/) after **Start FileMapMD.cmd** | Full catalog: add sources, match files to properties, import Ajera job sheets, inspect drawings, run pilots |
 | **Staff / employees** | The separate IIS **staff search** site | Search only files their Windows account can already open. Copy a path into Civil 3D or File Explorer. No catalog edits |
 
 The local operator console has **no user accounts**. Anyone who can use that computer can read and change the catalog. Keep it on a trusted administration machine. Give employees the staff search site, not the operator console.
@@ -67,7 +69,7 @@ flowchart LR
     end
 
     subgraph Operator["Trusted operator PC or server"]
-        Console["Operator console\nStart FileMap.cmd\nport 8765, this computer only"]
+        Console["Operator console\nStart FileMapMD.cmd\nport 8765, this computer only"]
         Worker["Background worker\nworker.py"]
         Catalog[("Catalog\nSQLite for a pilot\nPostgreSQL for the office")]
     end
@@ -92,7 +94,7 @@ flowchart LR
 A simpler picture of the same idea:
 
 ```text
-  Original project files          FileMap catalog              People
+  Original project files          FileMapMD catalog              People
   (shared drives)                 (search index)                (browser)
   ------------------------        -------------------           --------
   \\FILESERVER\Surveys\...   -->  file name, path, size   -->  Map / Properties / Files
@@ -100,29 +102,29 @@ A simpler picture of the same idea:
                                   optional PDF / CAD text      Copy path → Civil 3D
 ```
 
-### What FileMap keeps, and what it leaves alone
+### What FileMapMD keeps, and what it leaves alone
 
 | Action | What happens to the original files |
 | --- | --- |
-| Register a folder under **Manage → Sources** | FileMap reads folder listings, file names, sizes, and dates. Originals stay put. |
-| **Add files** (upload) | FileMap stores a **private copy** in its own data folder. Your original on disk is unchanged. |
-| **Inspect drawing** or PDF text | FileMap reads that one file to extract notes. It does not rewrite the drawing or PDF. |
+| Register a folder under **Manage → Sources** | FileMapMD reads folder listings, file names, sizes, and dates. Originals stay put. |
+| **Add files** (upload) | FileMapMD stores a **private copy** in its own data folder. Your original on disk is unchanged. |
+| **Inspect drawing** or PDF text | FileMapMD reads that one file to extract notes. It does not rewrite the drawing or PDF. |
 | Staff search | The portal never downloads the original. Staff copy the path and open the file themselves. |
 
 ---
 
 ## 2. Everyday user guide (for staff)
 
-This section is for people who use FileMap to find work. You do not need to install anything if an administrator already started the program and sent you a link.
+This section is for people who use FileMapMD to find work. You do not need to install anything if an administrator already started the program and sent you a link.
 
-### 2.1 Open FileMap
+### 2.1 Open FileMapMD
 
 **If you are the operator on the administration computer**
 
-1. Double-click **Start FileMap.cmd** in the FileMap folder.
+1. Double-click **Start FileMapMD.cmd** in the FileMapMD folder.
 2. Leave the black console window open while you work.
 3. The browser should open [http://127.0.0.1:8765/](http://127.0.0.1:8765/). If it does not, paste that address into the browser.
-4. To stop FileMap cleanly, click the console window and press **Ctrl+C**.
+4. To stop FileMapMD cleanly, click the console window and press **Ctrl+C**.
 
 **If you are staff using the company search site**
 
@@ -145,7 +147,7 @@ The left-hand menu has four items:
 
 The search box at the top is available on Map, Properties, and Files. Press **/** to jump to search. Combine words, for example `Willow site` or `260182 grading`. Parcel IDs and project numbers also match without punctuation, so `260182` can find project `26-0182`.
 
-On an empty library, the home screen offers **Explore sample library**. The sample uses fictional properties and files. Changes there disappear when FileMap stops. Sample drawings are for practice only and must never be used for construction.
+On an empty library, the home screen offers **Explore sample library**. The sample uses fictional properties and files. Changes there disappear when FileMapMD stops. Sample drawings are for practice only and must never be used for construction.
 
 ### 2.3 Find a property
 
@@ -163,7 +165,7 @@ On **Files**, the same search box also looks at filenames, notes, revision label
 #### Click the parcel map
 
 1. Open **Map**.
-2. If the map is empty, open **Layers & Counties** and choose **Download** for the counties you need: Calvert, Anne Arundel, Prince George's, Charles, and St. Mary's.
+2. If the map is empty, open **Layers & Counties**, find any Maryland jurisdiction, and choose **Download**. FileMapMD can cache all 24 jurisdictions locally: Allegany, Anne Arundel, Baltimore County, Baltimore City, Calvert, Caroline, Carroll, Cecil, Charles, Dorchester, Frederick, Garrett, Harford, Howard, Kent, Montgomery, Prince George's, Queen Anne's, St. Mary's, Somerset, Talbot, Washington, Wicomico, and Worcester. The county list shows download progress and which counties are already saved on this computer.
 3. Search with **Find address, tax account, lot, or subdivision on map…**, or click a dot or lot outline.
 4. The side panel shows the county record, company properties, and documents. Choose **Prior work near this lot** to review this lot and nearby jobs.
 
@@ -173,7 +175,7 @@ Map colors:
 | --- | --- |
 | **Previous work** (green) | The company has cataloged work on this parcel. |
 | **Active or recently issued** (blue) | A confirmed active project, or an issue date within 90 days (10 days in the sample). Scanning a file does not make it “recent.” |
-| **Potential matches** (yellow) | FileMap has a suggested property match waiting in **Match review**. |
+| **Potential matches** (yellow) | FileMapMD has a suggested property match waiting in **Match review**. |
 | **Needs review** (red) | Something needs a person: a missing file, a conflict, or another review issue. |
 | **No company records** (gray) | No known company work on this parcel yet. |
 
@@ -181,17 +183,18 @@ Treat county lot lines as **reference information**. For boundary work, check th
 
 Map backgrounds: **Plain** uses local data only. **Road** needs online mode. **Satellite** can show **Labels**. Turn on **Lots** to see parcel outlines when zoomed in. **Layers & Counties** can also show flood zones (FEMA), wetlands (MD DNR), contours (USGS), and easements (MD). Online map requests can disclose the viewed area and public tax accounts to those public map providers. For a library that should stay local, open **Offline** and select **Cache only for this library**.
 
-#### Maryland and Calvert County lookup
+#### Maryland county lookup
 
 1. Open **Properties → County directory**.
-2. If the directory is empty, choose **Download directory**. Later, use **Refresh directory**.
-3. Search by address, tax account, lot, plat, or legal description. Examples: `Avondale lot 5 section 8`, or an eight-digit Calvert account.
-4. Open a row to review acreage, coordinates, and company history.
-5. If the company already has that Calvert tax account, the record links to the company property. Otherwise choose **Add to properties**, then rescan registered sources so FileMap can suggest matches.
+2. Pick any of the 24 Maryland jurisdictions from the county menu.
+3. If that directory is empty, choose **Download directory**. Later, use **Refresh directory**.
+4. Search by address, tax account, lot, plat, or legal description. Examples: `Avondale lot 5 section 8`, or an eight-digit Calvert account.
+5. Open a row to review acreage, coordinates, and company history.
+6. If the company already has that tax account, the record links to the company property. Otherwise choose **Add to properties**, then rescan registered sources so FileMapMD can suggest matches.
 
-When adding a property by hand, **Properties → Add property** also offers **Look up a Calvert County account**. Enter the two-digit district and six-digit account. FileMap sends only those numbers to Maryland Open Data. Review the returned address before saving.
+When adding a property by hand, **Properties → Add property** also offers **Look up a Calvert County account**. Enter the two-digit district and six-digit account. FileMapMD sends only those numbers to Maryland Open Data. Review the returned address before saving.
 
-The county directory tab currently searches the Calvert snapshot. The **Map** can load all five Maryland counties listed above. More detail: [CALVERT.md](CALVERT.md).
+The county directory and map can download, search, and plot property data for every Maryland county and Baltimore City. Calvert single-account lookup remains in [CALVERT.md](CALVERT.md).
 
 #### Prior work near this lot
 
@@ -218,12 +221,12 @@ Useful details on a file:
 | What you see | What it means |
 | --- | --- |
 | **Unassigned** | The file is in the catalog but not yet tied to a property. |
-| **Linked file** | FileMap points at the live original on a drive or share. |
-| **Stored copy** | FileMap kept its own copy when someone used **Add files**. |
+| **Linked file** | FileMapMD points at the live original on a drive or share. |
+| **Stored copy** | FileMapMD kept its own copy when someone used **Add files**. |
 | **File size** | Size recorded at the last scan or upload. |
 | **Revision** | The revision label saved on the document, such as `A` or `02`. |
 | **Missing** | A complete scan of that source no longer found the file at the old path. The catalog record remains. |
-| **Detected from name and path** | Suggestions FileMap inferred from the filename and folders. Open **Edit** to correct them. |
+| **Detected from name and path** | Suggestions FileMapMD inferred from the filename and folders. Open **Edit** to correct them. |
 
 **Add files** uploads copies (up to 4 GiB each). **Add files → Link a folder** indexes a folder in place. One-time links have no schedule. For recurring scans, register the folder under **Manage → Sources**.
 
@@ -240,7 +243,7 @@ Ajera often stores two addresses for one job:
 - The **site / project address** is where the work happens (the lot, the building, the survey).
 - The **billing address** is where invoices go (often the client’s office, sometimes in another town).
 
-If FileMap treated the billing address as the job site, drawings could be filed under the wrong property. A client office in Annapolis is not the lot in Calvert County. FileMap therefore:
+If FileMapMD treated the billing address as the job site, drawings could be filed under the wrong property. A client office in Annapolis is not the lot in Calvert County. FileMapMD therefore:
 
 - Matches properties only from a **site/project address**, a **tax account or parcel**, or a **subdivision and lot**.
 - Stores a billing address as a labeled **clue**.
@@ -257,7 +260,7 @@ Jobs that have only a billing address appear in **Match review** so a person can
 5. Review the sample rows, then choose **Import jobs**.
 6. Re-importing the same job or project number **updates** the existing record. It does not create a duplicate job.
 
-After import, FileMap looks for project folders whose names contain a confident job number. When that job is already tied to a property, files inside the folder **inherit** that property and job number. Later files added to a linked folder inherit the same assignment.
+After import, FileMapMD looks for project folders whose names contain a confident job number. When that job is already tied to a property, files inside the folder **inherit** that property and job number. Later files added to a linked folder inherit the same assignment.
 
 Ambiguous folders, partial name matches, and billing-only jobs stay in review. Use **Match folders** on the Workflows page to run the folder check again after a scan.
 
@@ -298,7 +301,7 @@ The staff site shows a file only if **your** Windows account can open that file 
 
 | Question or symptom | What to try |
 | --- | --- |
-| I cannot open FileMap. | Ask the operator to start **Start FileMap.cmd** and leave the console open. Staff should use the IIS address, not `127.0.0.1`. |
+| I cannot open FileMapMD. | Ask the operator to start **Start FileMapMD.cmd** and leave the console open. Staff should use the IIS address, not `127.0.0.1`. |
 | Search finds nothing. | Clear filters. Try a shorter address, a parcel ID, or a project number without dashes. Confirm the folder was scanned. |
 | A file shows **Unassigned**. | Open **Manage → Match review**, or open the file and **Edit** to pick a property. |
 | A drawing opens without its references. | Use **Copy path for Civil 3D** and open the original from the project folder. Do not download a single DWG and expect Xrefs to follow. |
@@ -312,7 +315,7 @@ The staff site shows a file only if **your** Windows account can open that file 
 
 ## 3. Quick-start and pilot installation (single Windows PC)
 
-Use this path to try FileMap on one trusted Windows computer before connecting company shares.
+Use this path to try FileMapMD on one trusted Windows computer before connecting company shares.
 
 ### 3.1 What you need
 
@@ -326,10 +329,10 @@ Optional later:
 - **Setup PDF tools.cmd** for PDF text and OCR.
 - **Setup CAD tools.cmd** plus the .NET 8 SDK to build the drawing reader.
 
-### 3.2 Start FileMap
+### 3.2 Start FileMapMD
 
-1. Copy or clone this repository to a local folder, for example `C:\FileMap`.
-2. Double-click **Start FileMap.cmd**.
+1. Copy or clone this repository to a local folder, for example `C:\FileMapMD`.
+2. Double-click **Start FileMapMD.cmd**. **Start FileMap.cmd** and **Start Sitefile.cmd** still launch the same console.
 3. Keep the console open. The default address is [http://127.0.0.1:8765/](http://127.0.0.1:8765/).
 4. If the port is busy, start on another port:
 
@@ -360,19 +363,19 @@ The sample uses a separate temporary folder. Use fictional data only.
 
 ### 3.4 Choose a permanent data folder before real files
 
-By default FileMap stores the catalog in `data/` inside the repository. That folder is ignored by Git. Git operations that remove ignored folders can destroy the library.
+By default FileMapMD stores the catalog in `data/` inside the repository. That folder is ignored by Git. Git operations that remove ignored folders can destroy the library.
 
 For a lasting pilot:
 
-1. Create a protected local folder outside the repository, for example `D:\FileMapData`.
+1. Create a protected local folder outside the repository, for example `D:\FileMapMDData`.
 2. Set the same data folder for the app and any scanner:
 
 ```powershell
-$env:FILEMAP_DATA_DIR = 'D:\FileMapData'
+$env:FILEMAPMD_DATA_DIR = 'D:\FileMapMDData'
 python app.py --open
 ```
 
-You can also pass `--data-dir "D:\FileMapData"` to `app.py`, `worker.py`, `catalog_folder.py`, and related tools. Pointing at a different folder opens a different library. Keep the SQLite database on **local disk**. Linked project folders may live on a share.
+You can also pass `--data-dir "D:\FileMapMDData"` to `app.py`, `worker.py`, `catalog_folder.py`, and related tools. Pointing at a different folder opens a different library. Keep the SQLite database on **local disk**. Linked project folders may live on a share.
 
 ### 3.5 Link a first test folder
 
@@ -430,7 +433,7 @@ See [PILOT.md](PILOT.md).
 Setup PDF tools.cmd
 ```
 
-Restart FileMap afterward. For scanned pages, enable English OCR in Windows language options, or install Tesseract and put `tesseract.exe` on `PATH` or set `FILEMAP_TESSERACT`. Details: [PDF.md](PDF.md).
+Restart FileMapMD afterward. For scanned pages, enable English OCR in Windows language options, or install Tesseract and put `tesseract.exe` on `PATH` or set `FILEMAPMD_TESSERACT`. Details: [PDF.md](PDF.md).
 
 **CAD inspection**
 
@@ -444,9 +447,9 @@ The reader also needs the .NET 8 Windows Desktop Runtime to inspect drawings. De
 
 ### 3.8 Back up the pilot
 
-1. Stop FileMap and any scans.
+1. Stop FileMapMD and any scans.
 2. Copy the **entire** data folder, including SQLite sidecar files and the `files` subfolder.
-3. Back up linked project folders separately. FileMap does not replace those backups.
+3. Back up linked project folders separately. FileMapMD does not replace those backups.
 4. To test a restore, copy the backup to a spare folder and start:
 
 ```powershell
@@ -459,7 +462,7 @@ Do not expose the operator console to the network.
 
 ## 4. Full office / server installation (Windows Server + multi-TB SMB shares)
 
-This section is for IT or the staff member who will run FileMap for the office. Start with one approved UNC subfolder and a small group of employees. Expand in stages.
+This section is for IT or the staff member who will run FileMapMD for the office. Start with one approved UNC subfolder and a small group of employees. Expand in stages.
 
 Keep the operator console private. Employees use the IIS staff portal.
 
@@ -479,11 +482,11 @@ Keep the operator console private. Employees use the IIS staff portal.
 Recommended layout **outside** every indexed share:
 
 ```text
-D:\FileMapServer\       repository / server package
-D:\FileMapData\         county SQLite snapshots, map-tiles/, managed uploads
-D:\FileMapPrivate\      pg_service.conf and other restricted files
-E:\FileMapBackups\      backup destination on a separate disk or host
-C:\inetpub\FileMap\     published staff portal only
+D:\FileMapMDServer\       repository / server package
+D:\FileMapMDData\         county SQLite snapshots, map-tiles/, managed uploads
+D:\FileMapMDPrivate\      pg_service.conf and other restricted files
+E:\FileMapMDBackups\      backup destination on a separate disk or host
+C:\inetpub\FileMapMD\     published staff portal only
 ```
 
 Hardware starting points for a large library (tens of millions of files):
@@ -494,7 +497,7 @@ Hardware starting points for a large library (tens of millions of files):
 | RAM | 32 GB | 64–128 GB | Keep search indexes and cache in memory |
 | OS / app / temp | 250 GB NVMe | 500 GB NVMe | Windows, Python, IIS, temp files |
 | PostgreSQL data | 250 GB NVMe | 500 GB–1 TB NVMe RAID-1 | Tables, GIN indexes, WAL, OCR text |
-| County snapshots | 1 GB | 2–5 GB | Five Maryland county directories and lot polygons |
+| County snapshots | 2 GB | 8–20 GB | All 24 Maryland jurisdiction directories and lot polygons |
 | Tile cache `map-tiles/` | 500 MB | 2 GB | Disposable public imagery; exclude from backups |
 | Backup volume | 2 TB | 4–8 TB, separate disk | Daily full `pg_dump` retention |
 | Network | 1 Gbps | 10 Gbps | Keep scans from slowing Civil 3D users |
@@ -521,7 +524,7 @@ Get-SmbMapping | Select-Object LocalPath, RemotePath
 ```
 
 3. Avoid overlapping shares and DFS aliases that point at the same tree. The worker rejects overlapping canonical directories but cannot detect every alias.
-4. Put the same UNC roots in `FILEMAP_STAFF_ROOTS` that the worker indexes, using semicolons between roots.
+4. Put the same UNC roots in `FILEMAPMD_STAFF_ROOTS` that the worker indexes, using semicolons between roots.
 
 ### 4.3 SQLite for a pilot, PostgreSQL for production
 
@@ -537,8 +540,8 @@ PostgreSQL setup (PowerShell, repository root):
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-postgres.txt
-$env:FILEMAP_POSTGRES_DSN = "service=sitefile_pilot"
-$env:FILEMAP_DATA_DIR = "D:\FileMapData"
+$env:FILEMAPMD_POSTGRES_DSN = "service=sitefile_pilot"
+$env:FILEMAPMD_DATA_DIR = "D:\FileMapMDData"
 ```
 
 Use a dedicated empty UTF-8 database. The catalog owner must be able to create the `sitefile` schema. Keep that login separate from the staff portal login. Keep passwords out of the command line, source tree, and logs. A libpq service file is preferred.
@@ -563,7 +566,7 @@ $py = (Resolve-Path '.\.venv\Scripts\python.exe').Path
 
 `requirements-server.txt` installs the PostgreSQL driver, PDF tools, and `watchdog` for folder watching.
 
-Example service file `D:\FileMapPrivate\pg_service.conf` (restrict NTFS rights to Administrators and the worker account):
+Example service file `D:\FileMapMDPrivate\pg_service.conf` (restrict NTFS rights to Administrators and the worker account):
 
 ```ini
 [sitefile]
@@ -579,9 +582,9 @@ For remote TLS use `sslmode=verify-full` and a trusted `sslrootcert`.
 Initialize or update tables:
 
 ```powershell
-$env:PGSERVICEFILE = 'D:\FileMapPrivate\pg_service.conf'
-$env:FILEMAP_POSTGRES_DSN = 'service=sitefile'
-$env:FILEMAP_DATA_DIR = 'D:\FileMapData'
+$env:PGSERVICEFILE = 'D:\FileMapMDPrivate\pg_service.conf'
+$env:FILEMAPMD_POSTGRES_DSN = 'service=sitefile'
+$env:FILEMAPMD_DATA_DIR = 'D:\FileMapMDData'
 & $py -B worker.py list
 ```
 
@@ -616,15 +619,15 @@ python worker.py run --watch --require-postgres
 python app.py --external-worker --open
 ```
 
-Use the same `FILEMAP_DATA_DIR` and `FILEMAP_POSTGRES_DSN` in both sessions. `--require-postgres` refuses an accidental SQLite fallback. `--watch` turns on folder change monitoring for scheduled sources.
+Use the same `FILEMAPMD_DATA_DIR` and `FILEMAPMD_POSTGRES_DSN` in both sessions. `--require-postgres` refuses an accidental SQLite fallback. `--watch` turns on folder change monitoring for scheduled sources.
 
 ### 4.5 PDF / OCR tools and CAD tools
 
 **PDF and OCR** (on the worker computer):
 
 1. Run **Setup PDF tools.cmd**. It creates `.pdf-venv` and installs `requirements-pdf.txt`.
-2. Restart FileMap and any external worker.
-3. For scans, enable English Windows OCR or install Tesseract. Set `FILEMAP_TESSERACT` if needed.
+2. Restart FileMapMD and any external worker.
+3. For scans, enable English Windows OCR or install Tesseract. Set `FILEMAPMD_TESSERACT` if needed.
 4. Confirm with `python worker.py pdf-status`.
 
 PDF work is **opt-in**. The worker reads one PDF at a time. Limits: 128 MiB, 100 pages, 120,000 characters, 240-second timeout. Modes: **Automatic**, **Embedded text only**, **Force OCR**. Over SMB, prefer embedded text first. Run OCR on selected legacy scan folders during nights or weekends. Details: [PDF.md](PDF.md).
@@ -634,14 +637,14 @@ PDF work is **opt-in**. The worker reads one PDF at a time. Limits: 128 MiB, 100
 1. Run **Setup CAD tools.cmd** with the .NET 8 SDK.
 2. Inspection is on demand from a drawing’s details (**Inspect drawing**). Folder scans stay metadata-only.
 3. Limits: 128 MiB and 75 seconds per inspection. The reader does not follow Xref paths on disk.
-4. **Open in Civil 3D** is for the operator workstation. Set `FILEMAP_ACAD_EXE` if Autodesk is not in a standard folder.
+4. **Open in Civil 3D** is for the operator workstation. Set `FILEMAPMD_ACAD_EXE` if Autodesk is not in a standard folder.
 5. Optional Civil 3D 2025 palette: `NETLOAD` `cad\bin\Palette\Sitefile.Palette.dll`, then **FILEMAP** and **FILEMAPCHECK** (legacy **SITEFILE** / **SITEFILECHECK** still work). Details: [CAD.md](CAD.md).
 
 Indexing over SMB reads directory listings and file metadata. It does not open drawing bytes during a normal scan. Slow shares benefit from off-hours first scans, modest `--throttle-ms` during the workday, and exclusions for `Temp`, backups, and autosave folders.
 
 ### 4.6 IIS Windows-authenticated staff portal
 
-The staff site is a separate ASP.NET Core app in `staff/`. Publish **only** that site. Never publish the Python console, `D:\FileMapData`, or `D:\FileMapPrivate` through IIS.
+The staff site is a separate ASP.NET Core app in `staff/`. Publish **only** that site. Never publish the Python console, `D:\FileMapMDData`, or `D:\FileMapMDPrivate` through IIS.
 
 Build on a machine with the .NET 10 SDK:
 
@@ -649,7 +652,7 @@ Build on a machine with the .NET 10 SDK:
 dotnet publish .\staff\Sitefile.Staff.csproj --configuration Release --output .\publish\staff
 ```
 
-Copy the publish output to `C:\inetpub\FileMap\`. In IIS:
+Copy the publish output to `C:\inetpub\FileMapMD\`. In IIS:
 
 1. Create a dedicated application pool (No Managed Code).
 2. Create an **HTTPS-only** site.
@@ -660,12 +663,12 @@ Set these protected environment variables for the app pool:
 
 | Variable | Purpose |
 | --- | --- |
-| `FILEMAP_STAFF_DB` | Npgsql connection for the restricted `sitefile_portal` login |
-| `FILEMAP_STAFF_ROOTS` | Semicolon-separated UNC roots, for example `\\fileserver\Surveys\Calvert;\\fileserver\Design\Pilot` |
-| `FILEMAP_STAFF_GROUP` | Reader group, for example `COMPANY\FileMapReaders` |
-| `FILEMAP_ENGINEER_GROUP` | Optional engineer group |
-| `FILEMAP_ADMIN_GROUP` | Optional administrator group |
-| `FILEMAP_STAFF_KEYS` | Optional DPAPI key-ring folder outside the published site |
+| `FILEMAPMD_STAFF_DB` | Npgsql connection for the restricted `sitefile_portal` login |
+| `FILEMAPMD_STAFF_ROOTS` | Semicolon-separated UNC roots, for example `\\fileserver\Surveys\Calvert;\\fileserver\Design\Pilot` |
+| `FILEMAPMD_STAFF_GROUP` | Reader group, for example `COMPANY\FileMapMDReaders` |
+| `FILEMAPMD_ENGINEER_GROUP` | Optional engineer group |
+| `FILEMAPMD_ADMIN_GROUP` | Optional administrator group |
+| `FILEMAPMD_STAFF_KEYS` | Optional DPAPI key-ring folder outside the published site |
 
 Apply staff SQL as the **catalog owner**, in this order:
 
@@ -703,7 +706,7 @@ Fixes:
 - Confirm the employee’s identity in the file server security log from a **second workstation**.
 - Never substitute the worker account when a staff read check fails.
 
-`FILEMAP_STAFF_ROOTS` must list the approved UNC folders. Local paths, reparse points, files outside those roots, missing files, and exclusively locked files are omitted.
+`FILEMAPMD_STAFF_ROOTS` must list the approved UNC folders. Local paths, reparse points, files outside those roots, missing files, and exclusively locked files are omitted.
 
 ### 4.7 Background worker, scheduled tasks, health, and backups
 
@@ -713,9 +716,9 @@ Preview, then install, the three scheduled tasks as Administrator:
 $settings = @{
   Python      = $py
   Account     = 'COMPANY\SitefileWorker$'
-  ServiceFile = 'D:\FileMapPrivate\pg_service.conf'
-  DataDir     = 'D:\FileMapData'
-  Destination = 'E:\FileMapBackups'
+  ServiceFile = 'D:\FileMapMDPrivate\pg_service.conf'
+  DataDir     = 'D:\FileMapMDData'
+  Destination = 'E:\FileMapMDBackups'
   PgBin       = 'C:\Program Files\PostgreSQL\16\bin'
 }
 .\deploy\Install-Tasks.ps1 @settings
@@ -734,8 +737,8 @@ Manual operations:
 
 ```powershell
 & $py -B server_ops.py health
-& $py -B server_ops.py backup --data-dir $env:FILEMAP_DATA_DIR --destination 'E:\FileMapBackups' --pg-bin 'C:\Program Files\PostgreSQL\16\bin'
-& $py -B server_ops.py verify 'E:\FileMapBackups\REPLACE_WITH_COMPLETE_SET'
+& $py -B server_ops.py backup --data-dir $env:FILEMAPMD_DATA_DIR --destination 'E:\FileMapMDBackups' --pg-bin 'C:\Program Files\PostgreSQL\16\bin'
+& $py -B server_ops.py verify 'E:\FileMapMDBackups\REPLACE_WITH_COMPLETE_SET'
 ```
 
 Each backup folder contains a custom `pg_dump` of the `sitefile` schema, managed uploads, checksums, and a manifest. Ignore `.partial` folders. Every run is a **full** copy. Apply your own retention. Keep separate backups of the original shares, ACLs, certificates, county snapshots, and configuration.
@@ -743,7 +746,7 @@ Each backup folder contains a custom `pg_dump` of the `sitefile` schema, managed
 Restore rehearsal (isolated machine, empty test database, workers stopped):
 
 ```powershell
-$set = 'E:\FileMapBackups\REPLACE_WITH_COMPLETE_SET'
+$set = 'E:\FileMapMDBackups\REPLACE_WITH_COMPLETE_SET'
 & $py -B server_ops.py verify $set
 & 'C:\Program Files\PostgreSQL\16\bin\pg_restore.exe' --single-transaction --no-owner --no-privileges --dbname='service=sitefile_restore' "$set\catalog.dump"
 Copy-Item -LiteralPath "$set\files" -Destination 'D:\RestoreTest\files' -Recurse
@@ -751,9 +754,9 @@ Copy-Item -LiteralPath "$set\files" -Destination 'D:\RestoreTest\files' -Recurse
 
 Health signs to investigate: worker heartbeat older than two minutes, backup missing or older than 26 hours, source failures, expired leases, no enabled sources, or failed PDFs. There is no built-in email alert. Connect the health task exit code to your monitoring system.
 
-The worker reports about every 20 seconds. Change notifications coalesce for two seconds. If the Windows watch buffer overflows, FileMap schedules a full scan of that source. Deletions and old paths after a rename are finalized only by a successful full scan. A share that drops offline must **not** mark the whole tree missing; a partial walk keeps older links and reports an error.
+The worker reports about every 20 seconds. Change notifications coalesce for two seconds. If the Windows watch buffer overflows, FileMapMD schedules a full scan of that source. Deletions and old paths after a rename are finalized only by a successful full scan. A share that drops offline must **not** mark the whole tree missing; a partial walk keeps older links and reports an error.
 
-County snapshots and `map-tiles/` live in the operator data folder. Refresh counties on the operator host. `map-tiles/` is disposable and can be excluded from backups. Force local-only maps with `FILEMAP_MAP_OFFLINE=1`. Cache size defaults to 250 MB (`FILEMAP_MAP_CACHE_MB`).
+County snapshots and `map-tiles/` live in the operator data folder. Refresh counties on the operator host. `map-tiles/` is disposable and can be excluded from backups. Force local-only maps with `FILEMAPMD_MAP_OFFLINE=1`. Cache size defaults to 250 MB (`FILEMAPMD_MAP_CACHE_MB`).
 
 Upgrade an existing library: back up, stop older workers, start this version (schema upgrade), then:
 
@@ -772,13 +775,13 @@ Rescan registered sources afterward. See [ORGANIZATION.md](ORGANIZATION.md#upgra
 - [ ] `sitefile_portal` is a separate restricted login. Employees never receive it.
 - [ ] `pg_service.conf`, portal connection strings, and certificates are outside the web root, with tight NTFS rights.
 - [ ] IIS is HTTPS only, Windows Authentication on, anonymous access off.
-- [ ] `FILEMAP_STAFF_ROOTS` matches the approved UNC list.
+- [ ] `FILEMAPMD_STAFF_ROOTS` matches the approved UNC list.
 - [ ] Kerberos delegation is verified if IIS and the file server are different hosts.
 - [ ] Two employees with different NTFS rights search the same project. Denied names, paths, and metadata stay hidden.
-- [ ] A user outside the FileMap groups is rejected.
+- [ ] A user outside the FileMapMD groups is rejected.
 - [ ] Revoking a test permission hides the file after a fresh Windows session.
 - [ ] Indexed PDF text, drawing notes, and property notes are treated as sensitive. A person who can read one linked file may see catalog notes tied to that record.
-- [ ] Original shares, ACLs, and FileMap backups are stored separately.
+- [ ] Original shares, ACLs, and FileMapMD backups are stored separately.
 - [ ] A restore drill has been completed before rollout.
 
 Release checks: [DEPLOYMENT.md](DEPLOYMENT.md), [PHASE12.md](PHASE12.md), [staff/README.md](staff/README.md).
@@ -790,20 +793,20 @@ Release checks: [DEPLOYMENT.md](DEPLOYMENT.md), [PHASE12.md](PHASE12.md), [staff
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
 | Source state **Offline** or scan errors on a share | SMB path unreachable, worker account lacks read/list rights, or a mapped letter was registered | Confirm the UNC path from the worker host. Grant read and traverse. Re-register with `\\server\share\...`. Scan again after access is restored. A partial walk should not mark the tree missing. |
-| Staff search returns no files, but Explorer can open them | Kerberos double-hop, wrong `FILEMAP_STAFF_ROOTS`, HTTP instead of HTTPS, or the user is outside the staff groups | Check Windows Authentication, group membership, UNC allow-list, and delegation. Confirm the employee identity on the file server. Do not fall back to the worker account. |
+| Staff search returns no files, but Explorer can open them | Kerberos double-hop, wrong `FILEMAPMD_STAFF_ROOTS`, HTTP instead of HTTPS, or the user is outside the staff groups | Check Windows Authentication, group membership, UNC allow-list, and delegation. Confirm the employee identity on the file server. Do not fall back to the worker account. |
 | Staff search is empty on the first page, then later pages have hits | Portal checks 60 candidates per batch and silently drops files the user cannot open | Ask the user to narrow the search by project, lot, or address. This is fail-closed behavior. |
 | A drawing disappears from staff search while it is open | Civil 3D exclusive lock; the live read check fails closed | Retry after the file is closed. |
 | PDF queue stays **Queued** | Worker stopped, PDF tools missing, queue paused, or current hour outside the processing window | Run **Setup PDF tools.cmd**, restart the worker, check **Manage → More → PDF text**, run `python worker.py pdf-status`. |
-| Embedded PDF text works, scanned pages do not | OCR engine missing | Enable English Windows OCR or install Tesseract. Set `FILEMAP_TESSERACT`. Reprocess in **Automatic** or **Force OCR**. |
+| Embedded PDF text works, scanned pages do not | OCR engine missing | Enable English Windows OCR or install Tesseract. Set `FILEMAPMD_TESSERACT`. Reprocess in **Automatic** or **Force OCR**. |
 | OCR is slow or loads the file server | OCR opens PDF bytes, one file at a time, including over SMB | Keep OCR opt-in. Use **Embedded text only** for most folders. Schedule OCR at night. Increase delay between files. |
 | Watcher misses changes or health reports lost events | Windows directory-change buffer overflow on busy shares | Exclude temp and autosave folders. Allow the automatic full reconciliation scan. Keep scheduled full scans for important roots. |
-| Files marked **Missing** after a rename | FileMap indexes paths. A rename looks like a new path plus a missing old path | Rescan, review the new path, and do not assume a revision link. Restore the old path if old links must keep working. |
-| County map empty or stale | Directory never downloaded, refresh failed, or **Cache only** / `FILEMAP_MAP_OFFLINE=1` | On **Map → Layers & Counties**, download or **Refresh**. On **Properties → County directory**, use **Download directory** or **Refresh directory**. Command line: `python -B maryland.py --refresh`. |
+| Files marked **Missing** after a rename | FileMapMD indexes paths. A rename looks like a new path plus a missing old path | Rescan, review the new path, and do not assume a revision link. Restore the old path if old links must keep working. |
+| County map empty or stale | Directory never downloaded, refresh failed, or **Cache only** / `FILEMAPMD_MAP_OFFLINE=1` | On **Map → Layers & Counties**, download or **Refresh**. On **Properties → County directory**, use **Download directory** or **Refresh directory**. Command line: `python -B maryland.py --refresh`. |
 | Match suggestions look wrong after adding properties | Scan ran before the property existed | Rescan the source, then open **Match review**. |
 | Ajera import assigns the wrong town | Billing address was mapped as the site address | Preview the sheet again. Map **Site / project address** separately from **Billing address (not used for matching)**. Re-import to update the job. Review folder suggestions before assigning. |
-| Re-import created confusion | Job numbers differ only by punctuation or a `Job` prefix | FileMap matches jobs by a normalized job key. Check the preview mapping for **Job / project number**. |
-| Operator console will not start | Port 8765 in use, Python missing, or data folder unavailable | Open the existing window, or start with `--port 8770`. Confirm Python 3.11+ and `FILEMAP_DATA_DIR`. |
-| PostgreSQL worker refuses to start | `FILEMAP_POSTGRES_DSN` unset while `--require-postgres` is set | Set the DSN and service file in the task environment. |
+| Re-import created confusion | Job numbers differ only by punctuation or a `Job` prefix | FileMapMD matches jobs by a normalized job key. Check the preview mapping for **Job / project number**. |
+| Operator console will not start | Port 8765 in use, Python missing, or data folder unavailable | Open the existing window, or start with `--port 8770`. Confirm Python 3.11+ and `FILEMAPMD_DATA_DIR`. |
+| PostgreSQL worker refuses to start | `FILEMAPMD_POSTGRES_DSN` unset while `--require-postgres` is set | Set the DSN and service file in the task environment. |
 | Backup task fails | `pg_dump` path wrong, destination not writable, or another backup holds the lock | Check `PgBin`, destination rights, and `server_ops.py health`. Ignore `.partial` folders. |
 | Health exit code `2` | Heartbeat stale, backup older than 26 hours, source issues, or failed PDFs | Run `python -B server_ops.py health` and read the JSON report. Check the worker task and last backup. |
 | CAD inspect fails | Reader not built, .NET 8 Desktop Runtime missing, file over 128 MiB, or file changed since last scan | Run **Setup CAD tools.cmd**, install the runtime, rescan, then **Inspect again**. |
@@ -818,7 +821,7 @@ Maintenance rhythm for a server library:
 4. Refresh county directories when public data changes.
 5. Review **Match review** and **Health** after large scans or Ajera imports.
 6. Keep PDF/OCR limited to approved folders.
-7. After a FileMap upgrade, start operator and worker together, re-apply staff SQL, and recycle IIS.
+7. After a FileMapMD upgrade, start operator and worker together, re-apply staff SQL, and recycle IIS.
 
 ---
 
@@ -826,27 +829,27 @@ Maintenance rhythm for a server library:
 
 | Term | Meaning |
 | --- | --- |
-| **Ajera** | Deltek Ajera, the accounting / project system. FileMap can import a job sheet exported from Ajera. |
+| **Ajera** | Deltek Ajera, the accounting / project system. FileMapMD can import a job sheet exported from Ajera. |
 | **CAD Xref** | An external reference: one drawing that points at another file. Open the original project folder so those links still resolve. |
-| **Catalog / index** | FileMap’s searchable list of files and properties. It is not a second copy of the shared drives, except for files you explicitly upload. |
+| **Catalog / index** | FileMapMD’s searchable list of files and properties. It is not a second copy of the shared drives, except for files you explicitly upload. |
 | **County directory** | A local copy of public Maryland tax-account records used for lookup and the map. |
-| **IIS** | Microsoft’s Windows web server. FileMap’s staff search site runs here. |
+| **IIS** | Microsoft’s Windows web server. FileMapMD’s staff search site runs here. |
 | **Kerberos double-hop** | Windows signed the user in to IIS, but IIS could not pass that identity on to the file server. Staff search then looks empty. |
-| **Library ID** | The number FileMap assigns to a property. Used when linking a folder from the command line. |
+| **Library ID** | The number FileMapMD assigns to a property. Used when linking a folder from the command line. |
 | **Linked file** | A catalog record that points at the live original. |
 | **OCR** | Optical character recognition: reading words from a scanned page image. |
-| **Operator console** | The local FileMap website started by **Start FileMap.cmd**. Full control, this computer only. |
+| **Operator console** | The local FileMapMD website started by **Start FileMapMD.cmd**. Full control, this computer only. |
 | **Parcel ID / tax account** | The county’s identifier for a lot. In Maryland this is often shown as a district and account, sometimes with a county prefix. |
-| **PostgreSQL** | The production database for a shared office catalog. Configured with `FILEMAP_POSTGRES_DSN` and `sitefile_postgres.py`. |
+| **PostgreSQL** | The production database for a shared office catalog. Configured with `FILEMAPMD_POSTGRES_DSN` and `sitefile_postgres.py`. |
 | **Property** | A company record for a site: address, parcel, owner, subdivision, and related documents. |
 | **SDAT** | Maryland Department of Assessments and Taxation. Public assessment records come from Maryland Open Data; plats can be checked on Plats.net. |
 | **SMB** | The Windows file-sharing protocol used by shared drives (`\\server\share`). |
-| **Source** | A folder FileMap is registered to scan on a schedule. |
+| **Source** | A folder FileMapMD is registered to scan on a schedule. |
 | **SQLite** | The simple file database used for a single-PC pilot. |
 | **Staff portal** | The IIS search site for employees. Permission-filtered and read-only. |
-| **Stored copy** | A file uploaded into FileMap’s own data folder, with revision history. |
+| **Stored copy** | A file uploaded into FileMapMD’s own data folder, with revision history. |
 | **UNC path** | A full network path such as `\\FILESERVER\Surveys\Project`. Use this instead of `S:\`. |
-| **Windows Authentication** | IIS signs the user in with their Windows / domain account. No separate FileMap password. |
+| **Windows Authentication** | IIS signs the user in with their Windows / domain account. No separate FileMapMD password. |
 | **Worker** | The background program (`worker.py`) that scans sources, watches folders, and processes PDFs. |
 
 ---
@@ -903,9 +906,9 @@ Run `python -B -m unittest discover -v` from the repository root. Tests create d
 - `cad_tools.py` connects drawing inspection, reference status and workstation launching to the library. The optional .NET components live in `cad/Reader` and `cad/Palette`.
 - `prior_work.py` groups assigned work, reviews file relationships and tracks confirmed issues. `property_coordinates.py` indexes matching county coordinates for the staff portal.
 - `parcel_map.py` builds the cached offline spatial index, status classifications, and Haversine neighboring-property search for the interactive map (`static/map.js`, `static/map.css`).
-- `maryland.py` maintains a separate searchable county snapshot and relates it to company records by tax account.
+- `maryland.py` maintains searchable snapshots for all 24 Maryland jurisdictions and relates them to company records by tax account.
 - `pdf_index.py` manages the content queue. `pdf_task.py` runs `pdf_extract.py` and `ocr_engine.py` in a separate process. Run `.pdf-venv\Scripts\python.exe -B -m unittest discover -v` to include the optional PDF tests.
-- `library.py` owns the schema, search index, metadata, file storage, and revision history. `filemap_env.py` reads `FILEMAP_*` settings and falls back to `FILEMAP_*`.
+- `library.py` owns the schema, search index, metadata, file storage, and revision history. `filemap_env.py` reads `FILEMAPMD_*` settings and falls back to `FILEMAP_*`, then `SITEFILE_*`.
 - `indexer.py` and `worker.py` handle repeat scans. `matching.py` manages proposed links. `sitefile_postgres.py` is the active optional database adapter.
 - `recognition.py` interprets paths, `organization.py` tracks recognized values, corrections and version history, and `health.py` reports coverage, potential duplicates and revisions.
 - `pilot.py`, `pilot_engine.py` and `pilot_sample.py` run bounded tests and generate disposable fixtures.

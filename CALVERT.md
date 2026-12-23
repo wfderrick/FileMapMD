@@ -22,11 +22,11 @@ To refresh from the command line in the repository, use the console's data direc
 python -B maryland.py --refresh
 ```
 
-The cache is `calvert-directory.sqlite3` inside the local FileMap data directory. For a custom directory pass `--data-dir "D:\FileMapData"` or set `FILEMAP_DATA_DIR`. Both SQLite and PostgreSQL catalogs use this independent local cache. Each operator host needs its own copy. Refresh on the operator host after a migration. Keep databases on local disk. Refreshes never edit company properties, source files or document links.
+The cache is `calvert-directory.sqlite3` inside the local FileMapMD data directory. For a custom directory pass `--data-dir "D:\FileMapMDData"` or set `FILEMAPMD_DATA_DIR`. Both SQLite and PostgreSQL catalogs use this independent local cache. Each operator host needs its own copy. Refresh on the operator host after a migration. Keep databases on local disk. Refreshes never edit company properties, source files or document links.
 
 ## Look up a single account online
 
-From the local operator console, choose **Properties → Add property → Look up a Calvert County account**. Enter the tax district and account, review the returned fields, and select **Add property** to save. Cancel leaves the library unchanged. The sample library disables live lookups. FileMap sends only an explicit lookup to Maryland, never company folder paths. Some environments require outbound HTTPS access or may limit requests.
+From the local operator console, choose **Properties → Add property → Look up a Calvert County account**. Enter the tax district and account, review the returned fields, and select **Add property** to save. Cancel leaves the library unchanged. The sample library disables live lookups. FileMapMD sends only an explicit lookup to Maryland, never company folder paths. Some environments require outbound HTTPS access or may limit requests.
 
 ### Single account command line
 

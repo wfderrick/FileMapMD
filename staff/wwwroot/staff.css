@@ -6,13 +6,13 @@
 .search .primary {min-height:calc(100% - 12px)}
 .search input::-webkit-search-cancel-button {display:block}
 button:disabled {cursor:default}
-#guide,#files,#message:not(:empty) {background:white;border:1px solid var(--line);border-radius:13px}
+#guide,#files,#message:not(:empty) {background:var(--surface);border:1px solid var(--line);border-radius:13px}
 #guide,#message:not(:empty) {padding:26px 30px}
 #guide p,aside p {margin-top:8px}
-p {color:#54696d}
+p {color:var(--quiet)}
 #examples {display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
 #examples button {min-height:36px}
-aside {margin:28px 0 40px;padding-left:18px;border-left:3px solid #a3d3c3;font-size:14px}
+aside {margin:28px 0 40px;padding-left:18px;border-left:3px solid var(--md-gold);font-size:14px}
 .toolbar {margin-bottom:15px}
 .toolbar .text {flex:none}
 #heading {overflow-wrap:anywhere;scroll-margin-top:16px}
@@ -22,11 +22,11 @@ article+article {border-top:1px solid var(--line)}
 .summary {overflow-wrap:anywhere;min-width:0}
 .summary h3 {font-size:16px}
 .extension {flex:none;padding:8px 4px;text-align:center;width:52px;border-radius:7px;background:var(--tint);color:var(--green);font-weight:700;font-size:12px}
-.extension.cad {background:#e8f1fd;color:#305fa5}
-.extension.pdf {background:#ffefeb;color:#ac4739}
-code {grid-column:1/-1;color:#475e63;font-size:13px;padding:8px 12px;border-radius:6px;background:#f4f8f7;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+.extension.cad {background:#1c2838;color:#8fb4e0}
+.extension.pdf {background:#3A1816;color:#F0B4B0}
+code {grid-column:1/-1;color:var(--text);font-size:13px;padding:8px 12px;border-radius:6px;background:var(--raised);white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
 .paging {display:flex;align-items:center;justify-content:center;gap:24px;padding:22px 0 12px}
-.paging span,.paging+p {color:#52696c;font-size:13px;text-align:center}
+.paging span,.paging+p {color:var(--quiet);font-size:13px;text-align:center}
 #files>p {padding:28px;text-align:center}
 @media(max-width:745px) {
   .topbar {padding:14px 0}
@@ -42,12 +42,12 @@ code {grid-column:1/-1;color:#475e63;font-size:13px;padding:8px 12px;border-radi
 }
 
 .project {display:block;margin-top:6px;overflow-wrap:anywhere;text-align:left}
-#operations {padding:18px 22px;border:1px solid var(--line);background:white;border-radius:13px;margin-bottom:22px}
+#operations {padding:18px 22px;border:1px solid var(--line);background:var(--surface);border-radius:13px;margin-bottom:22px}
 #operations summary {cursor:pointer;font-weight:650;color:var(--green)}
 #operations .toolbar {margin:16px 0 0}
 #health {display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));margin:16px 0 24px}
-#health div {padding:14px;border-radius:9px;background:#f4f8f7}
-#health dt {font-size:13px;color:#52696c}
+#health div {padding:14px;border-radius:9px;background:var(--raised)}
+#health dt {font-size:13px;color:var(--quiet)}
 #health dd {margin:4px 0 0;font-weight:600;font-size:15px}
 #operations .warning {color:#9d401a;font-weight:650}
 #operations .scroll {overflow:auto;max-height:340px;margin-top:12px}
@@ -56,19 +56,19 @@ code {grid-column:1/-1;color:#475e63;font-size:13px;padding:8px 12px;border-radi
 #operations th {position:sticky;top:0;background:var(--tint)}
 
 /* Staff workspace */
-#exact {display:flex;align-items:center;gap:7px;margin-top:13px;font-size:14px;font-weight:550;color:var(--dark)}
+#exact {display:flex;align-items:center;gap:7px;margin-top:13px;font-size:14px;font-weight:550;color:var(--ink)}
 #exact input {accent-color:var(--green);margin:0;width:16px;height:16px}
 #desk {margin:-8px 0 22px}
 .deskBar,.deskBar button,.trayHead,.savedRow,.fileActions,#resultTools,.reportHead,.fileFacts,.checklist {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .deskBar {gap:6px}
 .deskBar small {margin-left:auto}
-.deskBar button {color:var(--dark);font-weight:600;font-size:14px;min-height:40px;border-radius:8px;padding:4px 12px}
-.deskBar button:hover,.deskBar button[aria-expanded=true] {background:#e1f2ed}
+.deskBar button {color:var(--ink);font-weight:600;font-size:14px;min-height:40px;border-radius:8px;padding:4px 12px}
+.deskBar button:hover,.deskBar button[aria-expanded=true] {background:var(--raised)}
 .deskBar svg {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.deskBar span {min-width:23px;background:#e1eae8;font-size:13px;border-radius:11px;padding:1px 5px}
+.deskBar span {min-width:23px;background:var(--raised);font-size:13px;border-radius:11px;padding:1px 5px}
 .deskBar span:empty {display:none}
 .deskBar button[aria-expanded=true] span {background:var(--green);color:white}
-#mine {border:1px solid var(--line);border-radius:12px;padding:0 20px;background:white;margin-top:8px}
+#mine {border:1px solid var(--line);border-radius:12px;padding:0 20px;background:var(--surface);margin-top:8px}
 #mine>p {margin:15px 0}
 .trayHead,.savedRow,.reportHead {justify-content:space-between;overflow-wrap:anywhere;padding:14px 0}
 .trayHead {font-size:14px}
@@ -82,25 +82,25 @@ code {grid-column:1/-1;color:#475e63;font-size:13px;padding:8px 12px;border-radi
 #resultTools {margin:0 0 15px}
 #exportCsv {margin-left:auto}
 #recordMap {margin-bottom:16px}
-.pointPlot {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr);background:white;overflow:hidden;border:1px solid var(--line);border-radius:12px}
-.pointPlot svg {background:#edf5f3;width:100%;height:100%;min-height:180px}
-.pointPlot line {stroke:#dcebe6}
-.pointPlot path {stroke:#457567;stroke-width:1.6;fill:none}
-.pointPlot svg text {font-size:13px;fill:#325a4f;font-weight:600}
+.pointPlot {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr);background:var(--surface);overflow:hidden;border:1px solid var(--line);border-radius:12px}
+.pointPlot svg {background:#121417;width:100%;height:100%;min-height:180px}
+.pointPlot line {stroke:#2A2E36}
+.pointPlot path {stroke:#EAAA00;stroke-width:1.6;fill:none}
+.pointPlot svg text {font-size:13px;fill:#C5C8D0;font-weight:600}
 .pointPlot g {cursor:pointer}
 .pointPlot g text {font-size:12px;fill:white}
-.pointPlot circle {stroke:white;stroke-width:1.6;fill:#107a64}
+.pointPlot circle {stroke:#0B0C0E;stroke-width:1.6;fill:#EAAA00}
 .pointPlot .marked circle,.pointPlot g:hover circle {fill:#215fa0;stroke:#d0eafc;stroke-width:4}
 .pointList {padding:18px 14px}
 .pointActions:not(:empty) {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 8px 0}
 .pointActions .secondary {min-height:34px}
-#files article:focus {background:#f0faf6;outline:2px solid #56a994;outline-offset:-3px}
+#files article:focus {background:var(--raised);outline:2px solid var(--md-gold);outline-offset:-3px}
 .points {position:relative;display:flex;flex-direction:column;max-height:195px;overflow:auto;margin-top:12px;gap:4px}
 .place {font-size:14px;text-align:left;padding:8px 10px;border-radius:8px;overflow-wrap:anywhere;justify-content:start;align-items:flex-start;flex:none}
 .place:hover {background:var(--tint)}
 .place:focus-visible {outline-offset:-2px}
 .place b {flex:none;display:grid;place-items:center;border-radius:50%;background:var(--green);color:white;width:24px;height:24px;font-size:12px}
-.place[aria-pressed=true] {background:#eaf4ff}
+.place[aria-pressed=true] {background:#1c2838}
 .place[aria-pressed=true] b {background:#215fa0}
 dialog.wideReport {width:min(1060px,94vw)}
 .modalHead {position:sticky;top:0;z-index:1}
@@ -116,15 +116,15 @@ dialog.wideReport {width:min(1060px,94vw)}
 .reportHead h3,.workGroup h3 {font-size:17px}
 .reportHead .secondary {cursor:pointer}
 .workGroup h3 {margin:22px 0 10px;border-bottom:1px solid var(--line);padding-bottom:10px}
-.workGroup h4 {font-size:15px;font-weight:600;margin:18px 0 8px;color:var(--dark)}
+.workGroup h4 {font-size:15px;font-weight:600;margin:18px 0 8px;color:var(--ink)}
 .job {border:1px solid var(--line);border-radius:11px;margin-top:10px;overflow:hidden}
-.job summary {background:#f5f9f8;padding:15px;cursor:pointer}
+.job summary {background:var(--raised);padding:15px;cursor:pointer}
 .job article {padding:15px}
-.job summary:hover {background:#eff6f4}
+.job summary:hover {background:#22262D}
 .job summary:focus-visible {outline-offset:-3px}
 .checklist {margin-top:8px;gap:5px}
-.checklist span:not(.issued) {background:#e8eeee;color:#52686d}
-.checklist .issued {background:#d9eee6}
+.checklist span:not(.issued) {background:var(--raised);color:var(--quiet)}
+.checklist .issued {background:#163026}
 .coverageHint {margin:14px 0;font-size:13px}
 .reportFooter {padding-bottom:5px}
 @media(max-width:900px) {
