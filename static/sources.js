@@ -229,13 +229,13 @@ async function refreshSourceBadges() {
 async function fetchSourcesCached(force=false) {
   const now=Date.now();
   if(!force && sourcesFetchedAt && now-sourcesFetchedAt<5000) {
-    return {items:currentSources, backend:window._sitefileBackend||"sqlite", embedded:window._sitefileEmbedded??true};
+    return {items:currentSources, backend:window._filemapBackend||"sqlite", embedded:window._filemapEmbedded??true};
   }
   const status=await request("sources");
   currentSources=status.items;
   sourcesFetchedAt=now;
-  window._sitefileBackend=status.backend;
-  window._sitefileEmbedded=status.embedded;
+  window._filemapBackend=status.backend;
+  window._filemapEmbedded=status.embedded;
   return status;
 }
 

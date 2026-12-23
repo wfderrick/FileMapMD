@@ -6,7 +6,7 @@
 .mapSearch input {width:100%;border:none;outline:none;background:none;font-size:13px;color:var(--ink)}
 .mapSearchDrop {position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:20;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #08090a14;max-height:320px;overflow:auto;padding:4px}
 .mapSearchDrop button {display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border-radius:6px;justify-content:flex-start}
-.mapSearchDrop button:hover {background:var(--tint)}
+.mapSearchDrop button:hover,.mapSearchDrop button.active {background:var(--tint)}
 .mapSearchDrop i,.mapLegendItem i,.mapStatusPill i,.mapTipHead i,.mapNeighbor i {width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
 .dot-review {background:#cf3d32}
 .dot-pending {background:#d99212}
@@ -24,13 +24,13 @@
 .mapCacheGrid>div {background:var(--raised);border:1px solid var(--rule);border-radius:9px;padding:9px 10px}
 .mapCacheGrid b {display:block;font-size:15px;font-variant-numeric:tabular-nums;color:var(--ink)}
 .mapCacheGrid small {font-size:11.5px;margin-top:2px}
-.mapPrefetchStatus {background:var(--raised);border:1px solid #c5dfd5;border-radius:10px;padding:11px 13px;margin:12px 0;font-size:13px}
+.mapPrefetchStatus {background:var(--raised);border:1px solid #2d4a6a;border-radius:10px;padding:11px 13px;margin:12px 0;font-size:13px}
 .mapPrefetchStatus progress {width:100%;accent-color:var(--green);height:8px;margin-top:6px}
 .mapCacheActions {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;flex-wrap:wrap}
 .mapLegend {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mapLegendItem {display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;font-weight:510;color:var(--text)}
 .mapLegendItem b {font-size:11px;color:var(--quiet);font-variant-numeric:tabular-nums}
-.mapLegendItem:hover {border-color:#d0d0d4;background:var(--page)}
+.mapLegendItem:hover {border-color:#3A404A;background:var(--page)}
 .mapLegendItem[aria-pressed="true"] {border-color:var(--md-gold);background:var(--raised);color:var(--ink)}
 .mapLegendItem[aria-pressed="true"] b {color:var(--ink)}
 .mapTotal {margin-left:auto;font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}
@@ -51,12 +51,17 @@
 .mapLotSwatch {width:16px;height:0;border-top:2px solid var(--md-red-2);display:inline-block;flex:none}
 .mapMenuWrap {position:relative}
 .mapMenuBtn {background:rgba(18,20,23,.94);border:1px solid var(--line);border-radius:6px;padding:0 9px;min-height:28px;font-size:12px;font-weight:510;color:var(--ink);box-shadow:none}
-.mapMenuBtn:hover,.mapMenuBtn[aria-expanded="true"] {background:var(--page);border-color:#d0d0d4}
+.mapMenuBtn:hover,.mapMenuBtn[aria-expanded="true"] {background:var(--page);border-color:#3A404A}
 .mapMenu {position:absolute;top:calc(100% + 4px);left:0;z-index:12;min-width:280px;max-width:min(420px,92vw);background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #00000055;padding:10px 12px;display:flex;flex-direction:column;gap:7px}
 .mapCountyHint,.mapCountySaved {color:var(--quiet);font-size:11.5px;margin:0}
 .mapCountyFilter {width:100%;height:28px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink);padding:0 8px}
 .mapCountyList {max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px}
 .mapCountyDot {width:6px;height:6px;border-radius:50%;background:var(--md-gold);display:inline-block;margin-left:4px}
+.mapCountyGroupHead {font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--quiet);margin:6px 0 2px;font-weight:600}
+.mapCountyGroupHead:first-child {margin-top:0}
+.mapGisLegend {position:absolute;left:14px;bottom:48px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(18,20,23,.9);border:1px solid var(--line);border-radius:7px;padding:4px 9px;font-size:10.5px;color:var(--text);pointer-events:none;max-width:calc(100% - 80px)}
+.mapGisLegend span {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.mapGisLegend i {width:8px;height:8px;border-radius:2px;display:inline-block;flex:none}
 .mapMenu h4 {margin:4px 0 2px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--quiet)}
 .mapMenuRow {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--ink)}
 .mapMenuRow label {display:flex;align-items:center;gap:7px;cursor:pointer;min-width:0}
@@ -71,14 +76,14 @@
 .mapGisChip.gis-wetland {background:#163026;color:#7dcea0;border-color:#245844}
 .mapGisChip.gis-easement {background:#24301c;color:#b7d59a;border-color:#3d5430}
 .mapGisChip.gis-neutral {background:var(--raised);color:var(--text);border-color:var(--line)}
-.mapCountyErr {color:#954118;font-size:11.5px;margin:-4px 0 2px;display:block}
+.mapCountyErr {color:#F0B4B0;font-size:11.5px;margin:-4px 0 2px;display:block}
 .mapMenuSep {border:none;border-top:1px solid var(--rule);margin:4px 0}
 .mapAttribution {position:absolute;right:58px;bottom:14px;background:rgba(18,20,23,.88);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:10.5px;color:var(--quiet);pointer-events:none;max-width:calc(100% - 220px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mapTipHead {display:flex;align-items:center;gap:7px}
 .mapTip strong {color:white;font-size:13px}
 .mapTip small {color:#cfe0df;font-size:11.5px}
 .mapScale {position:absolute;left:14px;bottom:14px;display:flex;align-items:center;gap:8px;background:rgba(18,20,23,.9);border:1px solid var(--line);border-radius:7px;padding:4px 9px;font-size:11.5px;color:var(--ink);pointer-events:none}
-.mapScale span {display:block;height:4px;border:1.5px solid #163e38;border-top:none}
+.mapScale span {display:block;height:4px;border:1.5px solid var(--md-gold);border-top:none}
 .mapZoomControls {position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:none}
 .mapZoomControls button {width:36px;height:36px;border-radius:0}
 .mapZoomControls button+button {border-top:1px solid var(--rule)}
@@ -135,7 +140,7 @@
 .mapMiniStats small {font-size:10.5px;margin-top:1px}
 .mapDocs,.mapNeighbors {display:flex;flex-direction:column;gap:6px}
 .mapDocRow,.mapNeighbor {display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--rule);border-radius:9px;background:var(--surface);justify-content:flex-start}
-.mapDocRow:hover,.mapNeighbor:hover {background:var(--page);border-color:#d0d0d4}
+.mapDocRow:hover,.mapNeighbor:hover {background:var(--page);border-color:#3A404A}
 .mapDocBadge {font-size:10.5px;font-weight:700;padding:3px 6px;border-radius:5px;background:var(--raised);color:var(--md-gold);flex:none}
 .mapDocText,.mapNeighbor span {flex:1;min-width:0}
 .mapDocText strong,.mapDocText small,.mapNeighbor strong,.mapNeighbor small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

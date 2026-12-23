@@ -13,21 +13,21 @@ class FileMapEnvTests(unittest.TestCase):
         with patch.dict(os.environ, {"FILEMAPMD_DATA_DIR": "/filemapmd", "FILEMAP_DATA_DIR": "/filemap",
                                      "SITEFILE_DATA_DIR": "/sitefile"}, clear=False):
             self.assertEqual(setting("DATA_DIR"), "/filemapmd")
-            self.assertEqual(str(default_data_dir()), "/filemapmd")
+            self.assertEqual(default_data_dir(), Path("/filemapmd"))
 
     def test_filemap_name_wins_over_legacy_sitefile_name(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("FILEMAPMD_", "FILEMAP_", "SITEFILE_"))}
         env.update({"FILEMAP_DATA_DIR": "/filemap", "SITEFILE_DATA_DIR": "/sitefile"})
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(setting("DATA_DIR"), "/filemap")
-            self.assertEqual(str(default_data_dir()), "/filemap")
+            self.assertEqual(default_data_dir(), Path("/filemap"))
 
     def test_legacy_sitefile_name_still_works(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("FILEMAPMD_", "FILEMAP_", "SITEFILE_"))}
         env["SITEFILE_DATA_DIR"] = "/legacy"
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(setting("DATA_DIR"), "/legacy")
-            self.assertEqual(str(default_data_dir()), "/legacy")
+            self.assertEqual(default_data_dir(), Path("/legacy"))
 
     def test_empty_postgres_setting_disables_the_adapter(self):
         with tempfile.TemporaryDirectory() as folder:

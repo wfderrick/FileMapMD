@@ -661,12 +661,15 @@ def _linked_files(conn):
     """).fetchall()
 
 
-def inherit_document(conn, db, document_id, location):
+def inherit_document(conn, db, document_id, location, links=None):
     """Assign a newly indexed file when its project folder is already linked."""
+    if links is None:
+        links = conn.execute("SELECT folder_path, job_id, property_id FROM ajera_folder_links").fetchall()
+    if not links:
+        return False
     row = conn.execute("SELECT property_id, project_number FROM documents WHERE id=?", (document_id,)).fetchone()
     if not row or row["property_id"] is not None:
         return False
-    links = conn.execute("SELECT folder_path, job_id, property_id FROM ajera_folder_links").fetchall()
     match = None
     for link in links:
         if _under(location, link["folder_path"]):
@@ -718,6 +721,18 @@ def match_folders(db, *, auto_link=True):
         return {"folders": 0, "auto_linked": 0, "suggested": 0, "inherited": 0}
 
     by_key = {job["job_key"]: job for job in jobs}
+    # Pre-index job name/client tokens by word so folder matching avoids O(files * jobs).
+    proj_index = {}
+    client_index = {}
+    for job in jobs:
+        p_words = _name_tokens(job["project_name"])
+        if p_words:
+            anchor = min(p_words)
+            proj_index.setdefault(anchor, []).append((job, p_words))
+        c_words = _name_tokens(job["client"])
+        if c_words:
+            anchor = min(c_words)
+            client_index.setdefault(anchor, []).append((job, c_words))
     folder_hits = {}
     for row in files:
         prefixes = _folder_prefixes(row["location"], row["root"] or "")
@@ -729,13 +744,17 @@ def match_folders(db, *, auto_link=True):
             name_hits = []
             folder_words = _name_tokens(name)
             if not matched_jobs and folder_words:
-                for job in jobs:
-                    project_words = _name_tokens(job["project_name"])
-                    client_words = _name_tokens(job["client"])
-                    if project_words and project_words <= folder_words:
-                        name_hits.append((job, "project name"))
-                    elif client_words and client_words <= folder_words and len(client_words) >= 1:
-                        name_hits.append((job, "client"))
+                seen_jobs = set()
+                for token in folder_words:
+                    for job, p_words in proj_index.get(token, ()):
+                        if p_words <= folder_words and job["id"] not in seen_jobs:
+                            name_hits.append((job, "project name"))
+                            seen_jobs.add(job["id"])
+                for token in folder_words:
+                    for job, c_words in client_index.get(token, ()):
+                        if c_words <= folder_words and job["id"] not in seen_jobs:
+                            name_hits.append((job, "client"))
+                            seen_jobs.add(job["id"])
             if matched_jobs or name_hits:
                 chosen = (folder, matched_jobs, name_hits)
         if not chosen:

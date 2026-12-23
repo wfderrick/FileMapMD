@@ -527,13 +527,15 @@ def _terms(query):
     return " AND ".join(clauses)
 
 
-def _connect(path, *, readonly=False):
+def _connect(path, *, readonly=False, mmap=True):
     if readonly:
         conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     else:
         conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
     tune_sqlite(conn, readonly=readonly)
+    if not mmap:
+        conn.execute("PRAGMA mmap_size=0")
     return conn
 
 
@@ -1059,7 +1061,7 @@ class Directory:
             gis_total=0, gis_refreshed="", gis_counts={},
         )
         if self.path.exists():
-            with closing(_connect(self.path, readonly=True)) as conn:
+            with closing(_connect(self.path, readonly=True, mmap=False)) as conn:
                 tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "info" in tables:
                     snapshot.update(_snapshot(conn))

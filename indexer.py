@@ -258,6 +258,12 @@ class _Scan:
         _check_root(self.root)
         with self.db.connection() as conn:
             self.matcher = Matcher(conn)
+            try:
+                self.ajera_links = conn.execute(
+                    "SELECT folder_path, job_id, property_id FROM ajera_folder_links"
+                ).fetchall()
+            except Exception:
+                self.ajera_links = []
         self.walk(self.root)
         self.flush()
         _check_root(self.root)
@@ -341,7 +347,7 @@ class _Scan:
                 result, version, document = self.db.index_file(conn, path, info, facts=facts)
                 counts[result] += 1
                 self.matcher.suggest(conn, document, relative, facts)
-                inherit_document(conn, self.db, document, path)
+                inherit_document(conn, self.db, document, path, links=getattr(self, "ajera_links", None))
                 ids.append(version)
                 if path.suffix.lower() == ".pdf":
                     pdfs[version] = (document, result)

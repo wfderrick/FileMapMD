@@ -53,10 +53,10 @@
 .coverageChecks {grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule)}
 .coverageChecks a {padding:18px 26px}
 .coverageChecks a:hover {background:var(--page)}
-.coverageChecks span {font-size:14px;justify-content:space-between;color:#496062;margin-bottom:5px;gap:5px}
+.coverageChecks span {font-size:14px;justify-content:space-between;color:var(--text);margin-bottom:5px;gap:5px}
 .coverageChecks svg {color:var(--quiet)}
 .healthCaption {margin:26px 0 16px}
-.healthCaption p {font-size:14px;color:#54696b;margin-top:5px}
+.healthCaption p {font-size:14px;color:var(--quiet);margin-top:5px}
 .coverageTable {overflow:auto}
 .coverageTable table {min-width:830px;table-layout:auto;font-variant-numeric:tabular-nums}
 .coverageTable th,.coverageTable td {display:table-cell;width:auto;text-align:right;padding:14px 16px}

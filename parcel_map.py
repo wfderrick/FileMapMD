@@ -1615,14 +1615,19 @@ class MapService:
                 ",".join(f"'{maryland.COUNTIES[s]['jurscode']}'" for s in sorted(uncovered))
                 if covered else ALL_JURSCODES
             )
-            remote_items = self.parcel_fetcher({
-                "geometry": f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f}",
-                "geometryType": "esriGeometryEnvelope",
-                "inSR": "4326",
-                "spatialRel": "esriSpatialRelIntersects",
-                "where": f"JURSCODE IN ({target_jurs}) AND ACCTID IS NOT NULL AND ACCTID<>'ROW' AND ACCTID<>'NO ID'",
-                "resultRecordCount": "1000",
-            })
+            try:
+                remote_items = self.parcel_fetcher({
+                    "geometry": f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f}",
+                    "geometryType": "esriGeometryEnvelope",
+                    "inSR": "4326",
+                    "spatialRel": "esriSpatialRelIntersects",
+                    "where": f"JURSCODE IN ({target_jurs}) AND ACCTID IS NOT NULL AND ACCTID<>'ROW' AND ACCTID<>'NO ID'",
+                    "resultRecordCount": "1000",
+                })
+            except AppError:
+                if covered:
+                    return local_items
+                raise
             if not covered:
                 self._safe_write(cache_path, json.dumps(remote_items, separators=(",", ":")).encode("utf8"))
         if not covered:

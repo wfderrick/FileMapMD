@@ -2,8 +2,8 @@
 .savedLabel {display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:650;color:var(--quiet);text-transform:uppercase;letter-spacing:.04em}
 .savedLabel svg {width:14px;height:14px}
 .savedChip {background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:550;color:var(--text)}
-.savedChip:hover {border-color:#d0d0d4;background:var(--page);color:var(--ink)}
-.savedChip.pinned {border-color:#d0d0d4;background:var(--raised);color:var(--ink)}
+.savedChip:hover {border-color:#3A404A;background:var(--page);color:var(--ink)}
+.savedChip.pinned {border-color:#3A404A;background:var(--raised);color:var(--ink)}
 .savedManage {font-size:12.5px;margin-left:auto}
 
 .wfGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;padding:20px 0 36px}

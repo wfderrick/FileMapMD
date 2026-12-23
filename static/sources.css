@@ -35,8 +35,8 @@
 .sourceCard dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;padding:12px 0;margin:12px 16px 0;border-block:1px solid var(--rule)}
 .sourceCard dd {font-size:16px;font-variant-numeric:tabular-nums;font-weight:590;letter-spacing:-.02em}
 .sourceCard dl .zero dd {color:var(--quiet);font-weight:510}
-.sourceCard dl .warn dd {color:#8a5a18}
-.sourceCard dl .alert dd {color:#9d3630}
+.sourceCard dl .warn dd {color:#F2B705}
+.sourceCard dl .alert dd {color:#F0B4B0}
 .sourceTools {border-top:1px solid var(--rule);padding:10px 16px;gap:8px;flex-wrap:wrap}
 .sourceTools .text:last-child {margin-left:auto}
 .sourceTools .secondary {min-height:28px;font-size:12px;padding:0 9px;gap:5px}
@@ -53,7 +53,7 @@
 .reviewRow .tag {justify-self:start}
 .reviewTools {gap:6px}
 .reviewTools button {font-size:12px;min-height:28px;padding:0 10px}
-.missing {color:#9f421a}
+.missing {color:#F0B4B0}
 .serverIntro,.serverChecks>div {display:flex;align-items:center;gap:16px;justify-content:space-between}
 .serverIntro {margin:8px 0 16px;flex-wrap:wrap}
 .serverChecks {background:var(--surface);border:1px solid var(--line);border-radius:8px}

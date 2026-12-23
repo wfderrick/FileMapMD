@@ -275,9 +275,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "GET" and url.path in ASSETS:
                 name, content_type = ASSETS[url.path]
                 path = STATIC / name
-                data = path.read_bytes()
                 info = path.stat()
                 etag = '"' + hashlib.sha256(f"{info.st_mtime_ns}:{info.st_size}".encode()).hexdigest()[:16] + '"'
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.sent = True
+                    self.end_headers()
+                    return
+                data = path.read_bytes()
                 compressible = content_type.startswith(("text/", "application/javascript", "image/svg"))
                 self._send_bytes(200, content_type, data, cache="no-cache", compressible=compressible, etag=etag)
                 return
@@ -290,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                 params = {k: v[0] for k, v in parse_qs(url.query, max_num_fields=30).items()}
                 self.read_api(db, path, params)
             else:
-                if self.headers.get("X-Sitefile") != "1":
+                if self.headers.get("X-FileMapMD") != "1" and self.headers.get("X-Sitefile") != "1":
                     raise AppError("Missing local request header.", 403)
                 self.write_api(db, path)
         except (ConnectionError, TimeoutError):

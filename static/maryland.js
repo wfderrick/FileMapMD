@@ -9,8 +9,8 @@ const countyStreet = p => [p.address||"No street address",p.unit].filter(Boolean
 const countyCounts = p => plural(p.documents,"document")+" · "+plural(p.projects,"project");
 const countySlug = () => (typeof selectedCounty==="string" && selectedCounty) || "calvert";
 
-async function loadCountyCatalog() {
-  if (countyCatalog.length) return countyCatalog;
+async function loadCountyCatalog(force = false) {
+  if (!force && countyCatalog.length) return countyCatalog;
   try {
     const res = await request("counties");
     countyCatalog = res.items || [];
@@ -139,7 +139,7 @@ async function refreshCounty(current,params) {
   $("#results").classList.add("isLoading");
   $("#results").setAttribute("aria-busy","true");
   if(!$("#results").childElementCount) $("#results").innerHTML='<div class="loadingState" role="status"><span class="spinner" aria-hidden="true"></span>Loading county directory…</div>';
-  await loadCountyCatalog();
+  await loadCountyCatalog(true);
   const slug=countySlug();
   params.set("county", slug);
   if(/^(?:\d{2}[- ]?)?\d{2}[- ]?\d{4,16}$/.test(params.get("q")||"")){
