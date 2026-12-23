@@ -40,6 +40,7 @@ OVERLAY_FORMATS = {"wetlands": "png8"}
 DEFAULT_CACHE_MB = 250
 PARCEL_QUERY_URL = "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query"
 TILE_BOUNDS = (36.5, 41.5, -80.5, -73.5)  # Broad Maryland / Chesapeake bounding box.
+MAP_QUERY_BOUNDS = TILE_BOUNDS  # Viewport, click, and neighbor queries use the same padded window.
 CACHE_LAYERS = ("road", "satellite", "labels", "roads", "parcels", "shapes", "overlays")
 OVERLAY_LAYERS = {
     "flood": (
@@ -1758,10 +1759,11 @@ class MapService:
         if not snaps:
             return {"items": [], "public": [], "total_in_view": 0, "truncated": False, "matches": 0}
         b = snaps[0][1].bounds
-        min_lat = _float_param(params, "minLat", 37.0, 41.0, b["minLat"] - 0.5)
-        max_lat = _float_param(params, "maxLat", 37.0, 41.0, b["maxLat"] + 0.5)
-        min_lon = _float_param(params, "minLon", -80.0, -74.0, b["minLon"] - 0.5)
-        max_lon = _float_param(params, "maxLon", -80.0, -74.0, b["maxLon"] + 0.5)
+        qmin_lat, qmax_lat, qmin_lon, qmax_lon = MAP_QUERY_BOUNDS
+        min_lat = _float_param(params, "minLat", qmin_lat, qmax_lat, b["minLat"] - 0.5)
+        max_lat = _float_param(params, "maxLat", qmin_lat, qmax_lat, b["maxLat"] + 0.5)
+        min_lon = _float_param(params, "minLon", qmin_lon, qmax_lon, b["minLon"] - 0.5)
+        max_lon = _float_param(params, "maxLon", qmin_lon, qmax_lon, b["maxLon"] + 0.5)
         if min_lat > max_lat or min_lon > max_lon:
             raise AppError("Invalid map bounds.")
         status_filter = clean(params.get("status", ""), 20)
@@ -1950,8 +1952,9 @@ class MapService:
                 raise AppError("This account exists in multiple counties. Choose a county.", 409)
             slug, rec = hits[0]
             return self._detail(snap_map, slug, rec, radius_ft, work_only, category, limit)
-        lat = _float_param(params, "lat", 37.0, 41.0)
-        lon = _float_param(params, "lon", -80.0, -74.0)
+        qmin_lat, qmax_lat, qmin_lon, qmax_lon = MAP_QUERY_BOUNDS
+        lat = _float_param(params, "lat", qmin_lat, qmax_lat)
+        lon = _float_param(params, "lon", qmin_lon, qmax_lon)
         max_dist = _float_param(params, "max_ft", 50.0, 10_000.0, 1500.0)
         best_rec = None
         best_slug = "calvert"
@@ -2007,7 +2010,8 @@ class MapService:
         else:
             slugs = self._parse_counties(params)
             snaps = {s: self._get_county_snapshot(s) for s in slugs}
-            rec = dict(parcel_id="", lat=_float_param(params, "lat", 37, 41),
-                       lon=_float_param(params, "lon", -80, -74))
+            qmin_lat, qmax_lat, qmin_lon, qmax_lon = MAP_QUERY_BOUNDS
+            rec = dict(parcel_id="", lat=_float_param(params, "lat", qmin_lat, qmax_lat),
+                       lon=_float_param(params, "lon", qmin_lon, qmax_lon))
             result = self._detail(snaps, slugs[0], rec, radius_ft, work_only, category, limit)
         return dict(items=result["neighbors"], total=result["neighbors_total"], radius_ft=radius_ft)

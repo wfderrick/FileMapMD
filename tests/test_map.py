@@ -297,6 +297,29 @@ class ParcelMapTests(unittest.TestCase):
             found = svc.viewport({"q": "Avondale"})
             self.assertEqual([p["parcel_id"] for p in found["public"]], ["01-000012"])
 
+    def test_western_maryland_viewport_and_click_bounds(self):
+        # Garrett / Deep Creek sits west of -79.3; padded queries must stay valid.
+        garrett = {"minLat": "39.20", "maxLat": "39.73", "minLon": "-79.50", "maxLon": "-78.92"}
+        vp = self.map.viewport(garrett)
+        self.assertEqual(vp["public"], [])
+        self.assertEqual(vp["items"], [])
+        padded = {"minLat": "37.00", "maxLat": "40.70", "minLon": "-80.40", "maxLon": "-74.10"}
+        self.map.viewport(padded)
+        with self.assertRaises(AppError) as missing:
+            self.map.parcel({"lat": "39.508", "lon": "-79.380", "max_ft": "500"})
+        self.assertNotIn("range", str(missing.exception).lower())
+        self.assertIn("parcel", str(missing.exception).lower())
+        qmin_lat, qmax_lat, qmin_lon, qmax_lon = parcel_map.MAP_QUERY_BOUNDS
+        self.assertLessEqual(qmin_lon, -79.49)
+        self.assertGreaterEqual(qmax_lon, -75.04)
+        self.assertLessEqual(qmin_lat, 37.88)
+        self.assertGreaterEqual(qmax_lat, 39.73)
+        js = Path(__file__).resolve().parents[1].joinpath("static", "map.js").read_text(encoding="utf-8")
+        self.assertIn("minLon: -80.4", js)
+        self.assertIn("maxLon: -74.1", js)
+        self.assertNotIn("minLon: -78.8", js)
+        self.assertNotIn("maxLon: -75.1", js)
+
 
 class MapHttpTests(unittest.TestCase):
     def setUp(self):
@@ -335,6 +358,10 @@ class MapHttpTests(unittest.TestCase):
         self.assertIn(b"rgba(255, 77, 90, 0.96)", map_js)
         self.assertIn(b"mapLotStroke", map_js)
         self.assertIn(b"mapLotSwatch", map_js)
+        self.assertIn(b"MD_VIEW_BOUNDS", map_js)
+        self.assertIn(b"minLon: -80.4", map_js)
+        self.assertIn(b"maxLon: -74.1", map_js)
+        self.assertNotIn(b"minLon: -78.8", map_js)
         self.assertIn(b".mapLotSwatch", map_css)
         self.assertIn(b"var(--md-red-2)", map_css)
         # Empty live library has no county snapshot yet.
