@@ -27,6 +27,7 @@ const MAP_ATTRIBUTION = {
 };
 const PARCEL_TILE_ZOOM = 15;
 const MAX_PARCEL_TILES = 64;
+const MAX_PARCEL_INFLIGHT = 6;
 const MAP_OVERLAY_META = [
   ["flood", "Flood zones (FEMA)"],
   ["wetlands", "Wetlands (MD DNR)"],
@@ -516,22 +517,20 @@ function mapUpdateStatus(st) {
   }
 }
 
-function mapLoadParcelTile(st, tx, ty) {
+function mapDrainParcelQueue(st) {
+  if (!st.parcelQueue) st.parcelQueue = [];
+  while ((st.parcelInflight || 0) < MAX_PARCEL_INFLIGHT && st.parcelQueue.length) {
+    const [tx, ty] = st.parcelQueue.shift();
+    mapStartParcelTile(st, tx, ty);
+  }
+}
+
+function mapStartParcelTile(st, tx, ty) {
   const key = `${PARCEL_TILE_ZOOM}/${tx}/${ty}?offline=${offlineFlag(st)}`;
-  if (st.parcelTiles.has(key)) {
-    const val = st.parcelTiles.get(key);
-    st.parcelTiles.delete(key);
-    st.parcelTiles.set(key, val);
-    return val;
-  }
-  const failAt = st.failedParcels.get(key);
-  if (failAt && Date.now() - failAt < 30000) return null;
-  const rec = { items: null, loading: true };
-  st.parcelTiles.set(key, rec);
-  if (st.parcelTiles.size > MAX_PARCEL_TILES) {
-    const oldest = st.parcelTiles.keys().next().value;
-    st.parcelTiles.delete(oldest);
-  }
+  const rec = st.parcelTiles.get(key);
+  if (!rec || rec.items || rec.started) return;
+  rec.started = true;
+  st.parcelInflight = (st.parcelInflight || 0) + 1;
   fetch(`${apiBase}map/parcels/${PARCEL_TILE_ZOOM}/${tx}/${ty}?offline=${offlineFlag(st)}`)
     .then(r => { if (!r.ok) throw Error(); return r.json(); })
     .then(items => {
@@ -544,7 +543,32 @@ function mapLoadParcelTile(st, tx, ty) {
       st.parcelTiles.delete(key);
       st.failedParcels.set(key, Date.now());
       mapUpdateStatus(st);
+    })
+    .finally(() => {
+      st.parcelInflight = Math.max(0, (st.parcelInflight || 1) - 1);
+      mapDrainParcelQueue(st);
     });
+}
+
+function mapLoadParcelTile(st, tx, ty) {
+  const key = `${PARCEL_TILE_ZOOM}/${tx}/${ty}?offline=${offlineFlag(st)}`;
+  if (st.parcelTiles.has(key)) {
+    const val = st.parcelTiles.get(key);
+    st.parcelTiles.delete(key);
+    st.parcelTiles.set(key, val);
+    return val;
+  }
+  const failAt = st.failedParcels.get(key);
+  if (failAt && Date.now() - failAt < 30000) return null;
+  const rec = { items: null, loading: true, started: false };
+  st.parcelTiles.set(key, rec);
+  if (st.parcelTiles.size > MAX_PARCEL_TILES) {
+    const oldest = st.parcelTiles.keys().next().value;
+    st.parcelTiles.delete(oldest);
+  }
+  if (!st.parcelQueue) st.parcelQueue = [];
+  if ((st.parcelInflight || 0) < MAX_PARCEL_INFLIGHT) mapStartParcelTile(st, tx, ty);
+  else st.parcelQueue.push([tx, ty]);
   return rec;
 }
 

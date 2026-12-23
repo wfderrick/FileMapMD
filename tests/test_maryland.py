@@ -124,6 +124,12 @@ class DirectoryTests(TestCase):
         self.assertEqual(md.account_for(self.db.get_property(pid)), pan)
         self.assertEqual(self.db.stats()["properties"], 2)
 
+    def test_refresh_cli_accepts_county_slug(self):
+        parser_src = Path(md.__file__).read_text(encoding="utf-8")
+        self.assertIn('--county', parser_src)
+        self.assertIn('choices=sorted(COUNTIES)', parser_src)
+        self.assertEqual(md.COUNTIES["frederick"]["file"], "frederick-directory.sqlite3")
+
     def test_no_live_refresh_in_demo(self):
         sample = md.Directory(self.db, demo=True)
         with patch("maryland._read") as read, self.assertRaises(AppError):

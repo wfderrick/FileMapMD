@@ -398,26 +398,44 @@ def save_settings(db, meta):
 
 def _doc_extra_text(conn, doc_id):
     """Fetch PDF cover pages (1–3) and CAD title block/report text for matching."""
-    chunks = []
+    return _doc_extra_texts(conn, [doc_id]).get(doc_id, [])
+
+
+def _doc_extra_texts(conn, doc_ids):
+    """Batch PDF/CAD snippets for county matching instead of querying each document."""
+    extras = {doc_id: [] for doc_id in doc_ids}
+    if not doc_ids:
+        return extras
+    from library import batches
+    pdf_chunks = defaultdict(list)
     try:
-        pdf_rows = conn.execute(
-            "SELECT content FROM pdf_pages WHERE document_id=? AND page_number<=3 ORDER BY page_number",
-            (doc_id,),
-        ).fetchall()
-        pdf_text = " ".join(r[0] for r in pdf_rows if r[0])[:12000]
+        for batch in batches(doc_ids):
+            placeholders = ",".join("?" for _ in batch)
+            for doc_id, content in conn.execute(
+                f"SELECT document_id, content FROM pdf_pages WHERE document_id IN ({placeholders}) "
+                "AND page_number<=3 ORDER BY document_id, page_number",
+                batch,
+            ):
+                if content:
+                    pdf_chunks[doc_id].append(content)
+    except Exception:
+        pdf_chunks = {}
+    for doc_id, parts in pdf_chunks.items():
+        pdf_text = " ".join(parts)[:12000]
         if pdf_text:
-            chunks.append(("PDF text", pdf_text))
-    except Exception:
-        pass
+            extras[doc_id].append(("PDF text", pdf_text))
     try:
-        cad_row = conn.execute(
-            "SELECT body FROM cad_reports WHERE document_id=?", (doc_id,)
-        ).fetchone()
-        if cad_row and cad_row[0]:
-            chunks.append(("CAD drawing", str(cad_row[0])[:8000]))
+        for batch in batches(doc_ids):
+            placeholders = ",".join("?" for _ in batch)
+            for doc_id, body in conn.execute(
+                f"SELECT document_id, body FROM cad_reports WHERE document_id IN ({placeholders})",
+                batch,
+            ):
+                if body:
+                    extras[doc_id].append(("CAD drawing", str(body)[:8000]))
     except Exception:
         pass
-    return chunks
+    return extras
 
 
 def _record_meta(row):
@@ -474,7 +492,7 @@ def suggest_from_counties(db, hub, *, limit=500):
         d = hub.get(slug)
         if d.path.exists():
             try:
-                conn = sqlite3.connect(d.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+                conn = maryland._connect(d.path, readonly=True)
                 has = conn.execute("SELECT 1 FROM sqlite_master WHERE name='directory_search'").fetchone()
                 cnt = conn.execute("SELECT total FROM info LIMIT 1").fetchone() if conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE name='info'"
@@ -515,7 +533,7 @@ def suggest_from_counties(db, hub, *, limit=500):
                 ORDER BY d.id DESC
                 LIMIT ?
             """, (max(1, min(2000, int(limit))),)).fetchall()
-            extra_texts = {doc["id"]: _doc_extra_text(conn, doc["id"]) for doc in docs}
+            extra_texts = _doc_extra_texts(conn, [doc["id"] for doc in docs])
 
         auto_assigned_project = 0
         auto_assigned_exact = 0

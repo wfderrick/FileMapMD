@@ -11,6 +11,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from functools import lru_cache
+
 from filemap_env import setting
 
 CATEGORIES = (
@@ -32,6 +34,8 @@ FORMATS = {
     "Other": set(),
 }
 MAX_UPLOAD = 4 * 1024**3
+SQLITE_CACHE_KIB = -16000
+SQLITE_MMAP_BYTES = 256 * 1024 * 1024
 PROPERTY_FIELDS = {"address": 300, "city": 120, "state": 80, "zip": 24, "parcel_id": 120,
                    "county": 120, "owner": 200, "notes": 4000, "subdivision": 200,
                    "lot": 40, "block": 40, "section": 40, "tax_map": 40, "grid": 40, "parcel_no": 40}
@@ -68,6 +72,7 @@ CREATE INDEX IF NOT EXISTS versions_hash ON versions(sha256);
 CREATE INDEX IF NOT EXISTS documents_property ON documents(property_id);
 CREATE INDEX IF NOT EXISTS documents_updated ON documents(updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS documents_category ON documents(category);
+CREATE INDEX IF NOT EXISTS documents_unassigned ON documents(id) WHERE property_id IS NULL;
 CREATE VIRTUAL TABLE IF NOT EXISTS doc_search USING fts5(body, tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS property_search USING fts5(body, tokenize='unicode61 remove_diacritics 2');
 
@@ -117,15 +122,32 @@ def file_format(filename):
     return next((name for name, extensions in FORMATS.items() if ext in extensions), "Other")
 
 
+_CATEGORY_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"site ?plan|site layout", r"house ?loc|house ?plat|\bhlp\b|location survey",
+    r"boundary|survey", r"subdivision|plat", r"grad(e|ing)", r"utilit|sewer|water line",
+    r"storm|drainage|swm", r"as ?built", r"permit", r"report|study", r"field|points",
+))
+_CATEGORY_NAME = re.compile(r"[^a-z0-9]+")
+
+
 def infer_category(filename):
-    name = re.sub(r"[^a-z0-9]+", " ", Path(filename).stem.lower())
-    patterns = (r"site ?plan|site layout", r"house ?loc|house ?plat|\bhlp\b|location survey",
-                r"boundary|survey", r"subdivision|plat", r"grad(e|ing)", r"utilit|sewer|water line",
-                r"storm|drainage|swm", r"as ?built", r"permit", r"report|study", r"field|points")
-    for category, pattern in zip(CATEGORIES, patterns):
-        if re.search(pattern, name):
+    name = _CATEGORY_NAME.sub(" ", Path(filename).stem.lower())
+    for category, pattern in zip(CATEGORIES, _CATEGORY_PATTERNS):
+        if pattern.search(name):
             return category
     return "Field data" if file_format(filename) == "Data" else "Other"
+
+
+def tune_sqlite(conn, *, readonly=False, wal=False):
+    """Apply per-connection SQLite settings that are safe on local catalog disks."""
+    if wal:
+        conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA temp_store=MEMORY")
+    conn.execute(f"PRAGMA cache_size={SQLITE_CACHE_KIB}")
+    conn.execute(f"PRAGMA mmap_size={SQLITE_MMAP_BYTES}")
+    if readonly:
+        conn.execute("PRAGMA query_only=ON")
 
 
 def compact(value):
@@ -138,14 +160,18 @@ def query_terms(value):
     return " AND ".join(f'"{token}"*' for token in tokens)
 
 
+@lru_cache(maxsize=256)
+def _alias_pattern(source):
+    return re.compile(r"(?<!\w)" + re.escape(source) + r"(?!\w)", re.I)
+
+
 def search_filter(conn, query, *, documents=False):
     """Keep literal results and expand whole subdivision aliases, preserving other words."""
     groups = {"": [query_terms(query)]}
     import maryland
     for alias, canonical, slug in conn.execute("SELECT alias,canonical,county_slug FROM subdivision_aliases ORDER BY id"):
         for source, target in ((alias, canonical), (canonical, alias)):
-            pattern = r"(?<!\w)" + re.escape(source) + r"(?!\w)"
-            expanded = re.sub(pattern, lambda _: target, query, flags=re.I)
+            expanded = _alias_pattern(source).sub(lambda _: target, query)
             if expanded == query:
                 continue
             if len(expanded) <= 300:
@@ -233,7 +259,7 @@ class Library:
         with self.connection() as conn:
             if conn.execute("PRAGMA user_version").fetchone()[0] > 5:
                 raise AppError("This library requires a newer version of FileMapMD.")
-            conn.execute("PRAGMA journal_mode=WAL")
+            tune_sqlite(conn, wal=True)
             from organization import ADDITIONS
             conn.executescript("BEGIN IMMEDIATE;\n" + full_schema())
             for table, additions in ADDITIONS.items():
@@ -249,6 +275,7 @@ class Library:
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA foreign_keys=ON")
+            tune_sqlite(conn)
             with conn:
                 if write:
                     conn.execute("BEGIN IMMEDIATE")

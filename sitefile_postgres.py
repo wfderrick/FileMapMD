@@ -3,7 +3,6 @@ import argparse
 from contextlib import closing, contextmanager
 from decimal import Decimal
 from functools import lru_cache
-import os
 from pathlib import Path
 import re
 import sqlite3

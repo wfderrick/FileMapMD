@@ -10,7 +10,7 @@ PDF text is optional. Start with the fictional sample, then try a few approved f
 
 ## Verify both pages
 
-Open [the sample library](http://127.0.0.1:8765/demo/#pdf) on the desktop. Under **Sources → PDF text**, select **Try sample PDF** and wait for processing to finish. Search the sample library for each word separately.
+Open [the sample library](http://127.0.0.1:8765/demo/#pdf) on the desktop. Under **Manage → More → PDF text**, select **Try sample PDF** and wait for processing to finish. Search the sample library for each word separately.
 
 | Search | Expected result |
 | --- | --- |
@@ -24,7 +24,7 @@ Open the result and compare its text snippets with the original pages. If only t
 Return to the local library. Each of these choices is independent.
 
 - **One document**. Open the document details and use the PDF text controls for the current version. Use this option to retry a file or switch modes.
-- **Existing files**. Under **Sources → PDF text**, select a registered source or stored copies. Queue a batch of 1 to 500 previously unprocessed PDFs. Start with a small batch and inspect the results before repeating.
+- **Existing files**. Under **Manage → More → PDF text**, select a registered source or stored copies. Queue a batch of 1 to 500 previously unprocessed PDFs. Start with a small batch and inspect the results before repeating.
 - **Future files**. Enable watching separately for the chosen source or stored copies. Later scans can queue new, changed or restored PDFs. New uploads and revisions can also enter the queue. Watching leaves the existing backlog alone.
 
 | Mode | When to use it |
@@ -33,7 +33,7 @@ Return to the local library. Each of these choices is independent.
 | Embedded text only | Read the PDF text layer quickly. Image-only pages stay unsearchable. |
 | Force OCR | Try this when selectable text is garbled. The worker attempts OCR on every page, which takes longer. |
 
-In **Documents → Filters → PDF text**, select **Unprocessed**, **Failed**, **Partial** or another state. Combine it with a source filter to review one drive. The counts above **Recent PDFs** also open filtered results. Counts can lag by up to 30 seconds during processing. Use **Refresh status** for current totals.
+In **Files → Filters → PDF text**, select **Unprocessed**, **Failed**, **Partial** or another state. Combine it with a source filter to review one drive. The counts above **Recent PDFs** also open filtered results. Counts can lag by up to 30 seconds during processing. Use **Refresh status** for current totals.
 
 Check addresses, account numbers, engineering notes and dimensions against the original PDF. OCR can misread digits or combine columns. Use snippets to locate the relevant page. Correct catalog details separately in **Edit** if needed.
 

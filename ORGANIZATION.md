@@ -2,7 +2,7 @@
 
 ## Try the sample
 
-1. Open **Explore sample library → Sources**. Under **Survey archive → Settings → Recognition rules**, preview a relative path. Use the layout and example below to interpret the order of the folders.
+1. Open **Explore sample library**, then **Manage → Sources**. Under **Survey archive → Settings → Recognition rules**, preview a relative path. Use the layout and example below to interpret the order of the folders.
 2. Open **Health** to see coverage for both fictional drives and the directly stored files. Under **Duplicates**, find two copies of revision A. **Revisions** includes revision B from the other drive.
 3. Under **Match review**, compare the evidence with the file paths and proposed properties. Select both sample rows, choose **Assign selected**, check the summary and confirm. The sample database is temporary.
 4. Open **Properties** and search for `Pine Ridge lot 14`. Open the property, expand **Document history** and compare the revision labels and source names.
@@ -23,7 +23,7 @@ Use **Scan now** on registered sources after enrichment to refresh match suggest
 
 ## Set up each drive
 
-Register each approved project root separately. The available settings are in **Sources → Settings → Recognition rules** and **Pilot → Project folder**. Preview reads example text only. Use a path relative to the source. A pilot tests the rules in a temporary catalog. Pilot settings are independent of saved source settings.
+Register each approved project root separately. The available settings are in **Manage → Sources → Settings → Recognition rules** and **Manage → More → Pilot → Project folder**. Preview reads example text only. Use a path relative to the source. A pilot tests the rules in a temporary catalog. Pilot settings are independent of saved source settings.
 
 | Example below a selected source | Folder layout | Additional rule |
 | --- | --- | --- |

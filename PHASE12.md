@@ -19,7 +19,7 @@
 
 ## Upgrade the operator and staff site
 
-Keep a backup of the catalog, managed files, county snapshots and the previous application. Stop the old console and worker before upgrading. The first launch creates the new tables and indexes. Allow time to index the properties. Use the same protected data folder and database settings as before. Check a known location under **Properties** and refresh the local county snapshot if necessary.
+Keep a backup of the catalog, managed files, county snapshots and the previous application. Stop the old console and worker before upgrading. The first launch creates the new tables and indexes. Allow time to index the properties. Use the same protected data folder and database settings as before. Check a known location under **Properties → County directory** and refresh the needed Maryland county snapshots if necessary. See [MARYLAND.md](MARYLAND.md).
 
 For the separate Windows site, initialize the PostgreSQL catalog first. Apply [search-view.sql](staff/search-view.sql) and [grants.sql](staff/grants.sql) as owner for the restricted login. Publish only the staff web application to IIS. Restart the updated worker and recycle the site. Keep SQL, private configuration, operator files and data outside the public web directory. Review the [deployment runbook](DEPLOYMENT.md) and [staff guide](staff/README.md) before expanding access.
 

@@ -5,7 +5,6 @@ site/project address, parcel/tax ID, or subdivision and lot.
 """
 from __future__ import annotations
 
-from collections import defaultdict
 import csv
 import io
 import os

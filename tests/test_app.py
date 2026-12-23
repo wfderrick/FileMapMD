@@ -57,6 +57,26 @@ class HttpTests(unittest.TestCase):
         self.assertIn(b"#EAAA00", logo)
         self.assertIn(b"#C8102E", logo)
         self.assertNotIn(b"Sitefile", data)
+        self.assertEqual(headers["Cache-Control"], "no-cache")
+        self.assertTrue(headers["ETag"])
+        again = HTTPConnection("127.0.0.1", self.port, timeout=15)
+        try:
+            again.request("GET", "/", headers={"If-None-Match": headers["ETag"]})
+            cached = again.getresponse()
+            cached.read()
+            self.assertEqual(cached.status, 304)
+        finally:
+            again.close()
+        gzip_conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
+        try:
+            gzip_conn.request("GET", "/app.js", headers={"Accept-Encoding": "gzip"})
+            packed = gzip_conn.getresponse()
+            body = packed.read()
+            self.assertEqual(packed.status, 200)
+            self.assertEqual(packed.headers["Content-Encoding"], "gzip")
+            self.assertGreater(len(body), 20)
+        finally:
+            gzip_conn.close()
 
     def test_server_readiness_discloses_no_paths(self):
         for prefix in ("", "/demo"):

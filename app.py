@@ -1,6 +1,7 @@
 """Local-only HTTP interface to FileMapMD. Run with python app.py --open."""
 import argparse
 import gzip
+import hashlib
 import json
 import io
 import secrets
@@ -216,11 +217,13 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(120)
         self.sent = False
 
-    def headers_for(self, status, content_type, length, cache="no-store"):
+    def headers_for(self, status, content_type, length, cache="no-store", etag=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", cache)
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -228,15 +231,23 @@ class Handler(BaseHTTPRequestHandler):
                          "frame-ancestors 'none'; object-src 'none'; form-action 'self'")
         self.sent = True
 
-    def _send_bytes(self, status, content_type, data, cache="no-store", compressible=False):
+    def _send_bytes(self, status, content_type, data, cache="no-store", compressible=False, etag=None):
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.sent = True
+            self.end_headers()
+            return
         if (compressible and len(data) >= 1024
                 and "gzip" in self.headers.get("Accept-Encoding", "").lower()):
             data = gzip.compress(data, compresslevel=5)
-            self.headers_for(status, content_type, len(data), cache=cache)
+            self.headers_for(status, content_type, len(data), cache=cache, etag=etag)
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         else:
-            self.headers_for(status, content_type, len(data), cache=cache)
+            self.headers_for(status, content_type, len(data), cache=cache, etag=etag)
         self.end_headers()
         self.wfile.write(data)
 
@@ -263,10 +274,12 @@ class Handler(BaseHTTPRequestHandler):
             url = urlsplit(self.path)
             if self.command == "GET" and url.path in ASSETS:
                 name, content_type = ASSETS[url.path]
-                data = (STATIC / name).read_bytes()
-                self.headers_for(200, content_type, len(data))
-                self.end_headers()
-                self.wfile.write(data)
+                path = STATIC / name
+                data = path.read_bytes()
+                info = path.stat()
+                etag = '"' + hashlib.sha256(f"{info.st_mtime_ns}:{info.st_size}".encode()).hexdigest()[:16] + '"'
+                compressible = content_type.startswith(("text/", "application/javascript", "image/svg"))
+                self._send_bytes(200, content_type, data, cache="no-cache", compressible=compressible, etag=etag)
                 return
             demo = url.path.startswith("/demo/api/")
             if not demo and not url.path.startswith("/api/"):
@@ -416,9 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             service = self.server.map if db is self.server.library else self.server.sample_map
             data = json.dumps(service.parcel_tile(int(match[1]), int(match[2]), int(match[3]), cache_only=params.get("offline") == "1"),
                               separators=(",", ":")).encode("ascii")
-            self.headers_for(200, "application/json", len(data), cache="private, max-age=604800")
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_bytes(200, "application/json", data, cache="private, max-age=604800", compressible=True)
         elif path == "/api/map/parcel-shape":
             service = self.server.map if db is self.server.library else self.server.sample_map
             self.json({"shape": service.parcel_shape(params.get("account", ""), params.get("county", "calvert"), cache_only=params.get("offline") == "1")})
@@ -476,6 +487,7 @@ class Handler(BaseHTTPRequestHandler):
                 pan = maryland.normalize_county_account(slug, result["parcel_id"])
                 if pan:
                     result.update(map_county=slug, map_account=pan)
+                    result["county_account"] = pan
                     if slug == "calvert":
                         result["calvert_account"] = pan
             self.json(result)

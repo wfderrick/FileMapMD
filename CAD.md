@@ -2,7 +2,7 @@
 
 ## Try a drawing
 
-Restart FileMapMD, choose **Documents → Civil 3D drawings**, then **Try sample DWG**. The local library links to the separate [sample library](http://127.0.0.1:8765/demo/#cad). In the sample, select **Try sample DWG** to generate and inspect a fictional drawing. Close its details and search for **Heron C402** to find it by its title block. Open **26-0182 SP Rev A.dxf** and inspect it to try the linework preview and see the related B revision.
+Restart FileMapMD, choose **Files → Drawings**, then **Try sample DWG**. The local library links to the separate [sample library](http://127.0.0.1:8765/demo/#cad). In the sample, select **Try sample DWG** to generate and inspect a fictional drawing. Close its details and search for **Heron C402** to find it by its title block. Open **26-0182 SP Rev A.dxf** and inspect it to try the linework preview and see the related B revision.
 
 The sample library cannot launch Autodesk software. All its data disappears when FileMapMD stops.
 

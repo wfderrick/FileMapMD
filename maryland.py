@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from urllib.request import Request
 
 from calvert import URL, KEYS, ADDRESS, open_portal, account_id, reset_ssl_context
-from library import AppError, clean, default_data_dir, paged, query_terms, timestamp
+from library import AppError, clean, default_data_dir, paged, query_terms, timestamp, tune_sqlite
 
 ACCOUNT = "account_id_mdp_field_acctid"
 FIELDS = (ACCOUNT, *KEYS, *ADDRESS,
@@ -130,9 +130,7 @@ COUNTIES = {
     "worcester": _county("worcester", "24", "WORC", "WO", "047", "Worcester County", "Worcester",
                          {"minLat": 37.985, "maxLat": 38.462, "minLon": -75.670, "maxLon": -75.039}),
 }
-MARYLAND_JURISDICTIONS = tuple(COUNTIES)
 COUNTY_BY_CODE = {info["code"]: (slug, info) for slug, info in COUNTIES.items()}
-COUNTY_NAMES = {slug: info["name"] for slug, info in COUNTIES.items()}
 COUNTY = KEYS[0] + "='05'"
 BATCH = 2500
 
@@ -155,6 +153,30 @@ _LEGAL_LOT = re.compile(r"\b(?:LT|LOT)\.?\s+([0-9]+[A-Z]?|[A-Z])\b", re.I)
 _LEGAL_BLK = re.compile(r"\b(?:BLK|BLOCK)\.?\s+([A-Z0-9]{1,5})\b", re.I)
 _LEGAL_SEC = re.compile(r"\b(?:SEC|SECTION)\.?\s+([A-Z0-9]{1,5})\b", re.I)
 _LEGAL_PLAT = re.compile(r"\bPLAT\.?\s+([A-Z0-9-]{1,10})\b", re.I)
+_BODY_LABELS = (
+    ("lot", re.compile(r"\b(?:LT|LOT)\.?\s+([A-Z0-9]+)\b", re.I)),
+    ("block", re.compile(r"\b(?:BLK|BLOCK)\.?\s+([A-Z0-9]+)\b", re.I)),
+    ("section", re.compile(r"\b(?:SEC|SECTION)\.?\s+([A-Z0-9]+)\b", re.I)),
+)
+_IMPS_PREFIX = re.compile(r"^IMPS\s*\(Improvements\)\.?\s*", re.I)
+_SUBDIV_PLACE = re.compile(
+    r"\b(?:EST|ESTATES|CREEK|HARBOR|HEIGHTS|WOODS|RIDGE|COVE|MEADOWS?|POINT|LANDING|BAY|SHORES|VILLAGE|HILLS?|GARDENS?|PARK)\b",
+    re.I,
+)
+_SUBDIV_HINT = re.compile(
+    r"\b(?:EST|ESTATES|SUBD|HEIGHTS|WOODS|SHORES|COVE|LANDING|VILLAGE|RANCH|CREEK|ACRES|FARMS?|MANOR|TERRACE|HILLS?|COMMONS|HARBOR)\b",
+    re.I,
+)
+_LOT_SEGMENT = re.compile(
+    r"(?:[NSEW]\s+1/2\s+)?(?:LT|LOT|BLK|BLOCK|SEC|SECTION|PLAT|PARCEL|PT|PART)[\sA-Z0-9./&-]*",
+    re.I,
+)
+_HOUSE_NUMBER = re.compile(r"^\d+\s+")
+_QUERY_TOKEN = re.compile(r"[^\W_]+")
+_QUERY_VALUE = re.compile(r"(?:[A-Za-z]{0,2}\d+[A-Za-z]{0,3}|[A-Za-z])")
+_ACREAGE = re.compile(r"\d{1,12}(?:\.\d{1,10})?")
+_ACCOUNT_KEY = re.compile(r"[0-9]{8,20}")
+_CALVERT_KEY = re.compile(r"05[0-9]{8}")
 
 
 def parse_legal_details(record):
@@ -164,7 +186,7 @@ def parse_legal_details(record):
     out = {"subdivision_name": "", "parsed_lot": "", "parsed_block": "", "parsed_section": "", "parsed_plat": ""}
     if not legal:
         return out
-    cleaned = re.sub(r"^IMPS\s*\(Improvements\)\.?\s*", "", legal, flags=re.I).strip()
+    cleaned = _IMPS_PREFIX.sub("", legal).strip()
     if m := _LEGAL_LOT.search(cleaned):
         out["parsed_lot"] = m.group(1).upper()
     if m := _LEGAL_BLK.search(cleaned):
@@ -184,14 +206,14 @@ def parse_legal_details(record):
             continue
         if _AREA_TOKEN.match(seg) or _DIR_PREFIX.match(seg):
             continue
-        if re.match(r"^\d+\s+", seg) and _ROAD_SUFFIX.search(seg):
+        if _HOUSE_NUMBER.match(seg) and _ROAD_SUFFIX.search(seg):
             continue
-        if _ROAD_SUFFIX.search(seg) and not re.search(r"\b(?:EST|ESTATES|CREEK|HARBOR|HEIGHTS|WOODS|RIDGE|COVE|MEADOWS?|POINT|LANDING|BAY|SHORES|VILLAGE|HILLS?|GARDENS?|PARK)\b", seg, re.I):
+        if _ROAD_SUFFIX.search(seg) and not _SUBDIV_PLACE.search(seg):
             continue
         # Skip pure "LT 5 SEC 8" / "PARCEL 499R" segments
-        if re.fullmatch(r"(?:[NSEW]\s+1/2\s+)?(?:LT|LOT|BLK|BLOCK|SEC|SECTION|PLAT|PARCEL|PT|PART)[\sA-Z0-9./&-]*", seg, re.I):
+        if _LOT_SEGMENT.fullmatch(seg):
             continue
-        if not has_clue and not has_area_seg and not re.search(r"\b(?:EST|ESTATES|SUBD|HEIGHTS|WOODS|SHORES|COVE|LANDING|VILLAGE|RANCH|CREEK|ACRES|FARMS?|MANOR|TERRACE|HILLS?|COMMONS|HARBOR)\b", seg, re.I):
+        if not has_clue and not has_area_seg and not _SUBDIV_HINT.search(seg):
             continue
         if has_area_seg and not has_clue and any(ch.isdigit() for ch in seg):
             continue
@@ -415,7 +437,7 @@ def _value(row, key):
 
 
 def _acreage(area, unit):
-    if unit not in ("S", "A") or not re.fullmatch(r"\d{1,12}(?:\.\d{1,10})?", area):
+    if unit not in ("S", "A") or not _ACREAGE.fullmatch(area):
         return ""
     value = Decimal(area)
     if not value:
@@ -432,9 +454,9 @@ def normalize(row, county_code="05"):
      lot, area, measure, lat, lon, legal1, legal2, legal3, tax_map, grid, parcel_no,
      plat_liber, plat_folio, deed_clerk, deed_liber, deed_folio) = [_value(row, f) for f in FIELDS]
     legal = (legal1, legal2, legal3)
-    if county != county_code or not key.startswith(county_code) or not re.fullmatch(r"[0-9]{8,20}", key):
+    if county != county_code or not key.startswith(county_code) or not _ACCOUNT_KEY.fullmatch(key):
         raise AppError("Encountered a mismatched Maryland tax account.")
-    if county_code == "05" and (key != county + district + number or not re.fullmatch(r"05[0-9]{8}", key) or len(district) != 2):
+    if county_code == "05" and (key != county + district + number or not _CALVERT_KEY.fullmatch(key) or len(district) != 2):
         raise AppError("Encountered a mismatched Calvert County tax account.")
     try:
         if not (37 < Decimal(lat) < 41 and -80 < Decimal(lon) < -74):
@@ -480,15 +502,15 @@ def _body(record):
         if record.get(field):
             terms.extend([label, record[field]])
     # Expand explicit labels for search only. Never infer a confirmed lot or subdivision.
-    for name, pattern in (("lot", "LT|LOT"), ("block", "BLK|BLOCK"), ("section", "SEC|SECTION")):
-        for value in re.findall(r"\b(?:" + pattern + r")\.?\s+([A-Z0-9]+)\b", record["legal"], re.I):
+    for name, pattern in _BODY_LABELS:
+        for value in pattern.findall(record["legal"]):
             terms.extend([name, value])
     return " ".join(terms)
 
 
 def _terms(query):
     # A lot number must match the label as a phrase, not an unrelated street or section number.
-    tokens = re.findall(r"[^\W_]+", clean(query, 300))
+    tokens = _QUERY_TOKEN.findall(clean(query, 300))
     labels = {"lot": "lot", "lt": "lot", "section": "section", "sec": "section",
               "block": "block", "blk": "block", "plat": "plat"}
     clauses = []
@@ -496,7 +518,7 @@ def _terms(query):
     while i < len(tokens):
         label = labels.get(tokens[i].lower())
         if (label and i + 1 < len(tokens) and
-                re.fullmatch(r"(?:[A-Za-z]{0,2}\d+[A-Za-z]{0,3}|[A-Za-z])", tokens[i+1])):
+                _QUERY_VALUE.fullmatch(tokens[i+1])):
             clauses.append(f'"{label} {tokens[i+1]}"')
             i += 2
         else:
@@ -505,9 +527,13 @@ def _terms(query):
     return " AND ".join(clauses)
 
 
-def _connect(path):
-    conn = sqlite3.connect(path, timeout=5)
+def _connect(path, *, readonly=False):
+    if readonly:
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    else:
+        conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
+    tune_sqlite(conn, readonly=readonly)
     return conn
 
 
@@ -520,7 +546,7 @@ def sync(path, progress=lambda n, total: None, cancelled=lambda: False, sample=N
     """Publish the complete new snapshot in one transaction. Readers see the previous commit."""
     where_base = KEYS[0] + f"='{county_code}'"
     with closing(_connect(path)) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+        tune_sqlite(conn, wal=True)
         conn.executescript(SCHEMA)
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -533,6 +559,21 @@ def sync(path, progress=lambda n, total: None, cancelled=lambda: False, sample=N
         conn.execute("DELETE FROM parcel_rtree")
         conn.execute("DELETE FROM map_cache")
         previous, count = "", 0
+        account_rows, search_rows = [], []
+
+        def flush_rows():
+            if not account_rows:
+                return
+            conn.executemany(
+                "INSERT INTO accounts(rowid,account,address,city,record,lat,lon,"
+                "subdivision_name,parsed_lot,parsed_block,parsed_section,parsed_plat) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                account_rows,
+            )
+            conn.executemany("INSERT INTO directory_search(rowid,body) VALUES(?,?)", search_rows)
+            account_rows.clear()
+            search_rows.clear()
+
         while count < total:
             if cancelled():
                 raise AppError("Refresh cancelled.")
@@ -549,14 +590,14 @@ def sync(path, progress=lambda n, total: None, cancelled=lambda: False, sample=N
                 previous = key
                 count += 1
                 sp = _spatial_fields(record)
-                conn.execute(
-                    "INSERT INTO accounts(rowid,account,address,city,record,lat,lon,"
-                    "subdivision_name,parsed_lot,parsed_block,parsed_section,parsed_plat) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                account_rows.append(
                     (count, record["parcel_id"], record["address"], record["city"],
-                     json.dumps(record, ensure_ascii=False), *sp),
+                     json.dumps(record, ensure_ascii=False), *sp)
                 )
-                conn.execute("INSERT INTO directory_search(rowid,body) VALUES(?,?)", (count, _body(record)))
+                search_rows.append((count, _body(record)))
+                if len(account_rows) >= 500:
+                    flush_rows()
+            flush_rows()
             progress(count, total)
             if sample is None and count < total:
                 time.sleep(0.15)  # Polite pacing to avoid Socrata rate-limiting.
@@ -1018,7 +1059,7 @@ class Directory:
             gis_total=0, gis_refreshed="", gis_counts={},
         )
         if self.path.exists():
-            with closing(_connect(self.path)) as conn:
+            with closing(_connect(self.path, readonly=True)) as conn:
                 tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "info" in tables:
                     snapshot.update(_snapshot(conn))
@@ -1151,7 +1192,7 @@ class Directory:
         if not status["total"]:
             return dict(total=0, items=[], page=1, limit=30, status=status)
         terms = _terms(params.get("q", ""))
-        with closing(_connect(self.path)) as conn:
+        with closing(_connect(self.path, readonly=True)) as conn:
             conn.execute("BEGIN")
             status.update(_snapshot(conn))
             # Prefix matching across the street, account, plat, lot and legal text.
@@ -1191,7 +1232,7 @@ class Directory:
         if not self.path.exists():
             raise AppError(f"Download {self.county_name} property records first.", 409)
         extra = extra or {}
-        with closing(_connect(self.path)) as ref:
+        with closing(_connect(self.path, readonly=True)) as ref:
             ref.execute("BEGIN")
             stamp = _snapshot(ref)["refreshed"]
             row = ref.execute("SELECT record FROM accounts WHERE account=?", (pan,)).fetchone()
@@ -1229,7 +1270,7 @@ class Directory:
             raise AppError(f"Choose a valid {self.county_name} tax account.")
         if not self.path.exists():
             raise AppError("Refresh the directory first.", 409)
-        with closing(_connect(self.path)) as ref:
+        with closing(_connect(self.path, readonly=True)) as ref:
             ref.execute("BEGIN")
             stamp = _snapshot(ref)["refreshed"]
             row = ref.execute("SELECT record FROM accounts WHERE account=?", (pan,)).fetchone()
@@ -1287,7 +1328,7 @@ class CountyHub:
             if not d.path.exists():
                 continue
             try:
-                with closing(_connect(d.path)) as conn:
+                with closing(_connect(d.path, readonly=True)) as conn:
                     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='directory_search'").fetchone():
                         continue
                     rows = conn.execute(
@@ -1346,9 +1387,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     parser.add_argument("--refresh", action="store_true", required=True)
+    parser.add_argument("--county", default="calvert", choices=sorted(COUNTIES),
+                        help="Maryland jurisdiction slug. Defaults to calvert.")
     opts = parser.parse_args()
     opts.data_dir.mkdir(parents=True, exist_ok=True)
+    info = COUNTIES[opts.county]
     try:
-        print(sync(opts.data_dir / "calvert-directory.sqlite3", lambda n, t: print(n, "/", t, flush=True)))
+        print(sync(opts.data_dir / info["file"], lambda n, t: print(n, "/", t, flush=True),
+                   county_code=info["code"]))
     except (AppError, sqlite3.Error) as exc:
         raise SystemExit(str(exc))
