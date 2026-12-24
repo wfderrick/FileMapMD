@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, ExitStack, nullcontext
 from copy import copy
 import datetime as dt
@@ -15,7 +16,7 @@ import struct
 import threading
 import time
 import zlib
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import uuid
@@ -35,7 +36,11 @@ MAX_TILE_BYTES = 2 * 1024 * 1024
 MAX_PARCEL_BYTES = 4 * 1024 * 1024
 PARCEL_TILE_ZOOM = 15
 PARCEL_MVT_ZOOMS = (13, 14, 15)
-PARCEL_MVT_LIMITS = {13: 25000, 14: 12000, 15: 6000}
+PARCEL_PAGE_SIZE = 1000
+PARCEL_MAX_PAGES = 200
+PARCEL_FETCH_TIMEOUT = 30.0
+PARCEL_FETCH_RETRIES = 3
+_PARCEL_FETCH_GATE = threading.Semaphore(4)
 OVERLAY_META_GRID = 4
 OVERLAY_META_PX = 256 * OVERLAY_META_GRID
 MAX_OVERLAY_META_BYTES = 4 * 1024 * 1024
@@ -957,6 +962,30 @@ def _tile_bbox_3857(z: int, x: int, y: int) -> str:
     return f"{-half + x * size:.2f},{half - (y + 1) * size:.2f},{-half + (x + 1) * size:.2f},{half - y * size:.2f}"
 
 
+def _ring_lonlat(ring, precision=6):
+    out = []
+    if not ring:
+        return out
+    for pt in ring:
+        try:
+            lon = float(pt[0])
+            lat = float(pt[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if math.isfinite(lon) and math.isfinite(lat):
+            out.append([round(lon, precision), round(lat, precision)])
+    return out
+
+
+def _exceeded_transfer_limit(payload) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("exceededTransferLimit"):
+        return True
+    props = payload.get("properties")
+    return isinstance(props, dict) and bool(props.get("exceededTransferLimit"))
+
+
 def _compact_polygon_features(raw_json: bytes):
     """Strip MD iMAP GeoJSON down to compact {id, county, g} lot rings for fast caching and drawing."""
     payload = json.loads(raw_json)
@@ -978,11 +1007,19 @@ def _compact_polygon_features(raw_json: bytes):
             continue
         gtype = geom.get("type")
         coords = geom.get("coordinates")
+        rings = []
         if gtype == "Polygon" and coords:
-            rings = [[[round(pt[0], 6), round(pt[1], 6)] for pt in coords[0]]]
+            ring = _ring_lonlat(coords[0] if coords else None)
+            if len(ring) >= 3:
+                rings = [ring]
         elif gtype == "MultiPolygon" and coords:
-            rings = [[[round(pt[0], 6), round(pt[1], 6)] for pt in poly[0]] for poly in coords if poly]
-        else:
+            for poly in coords:
+                if not poly:
+                    continue
+                ring = _ring_lonlat(poly[0])
+                if len(ring) >= 3:
+                    rings.append(ring)
+        if not rings:
             continue
         item = {"id": pan, "county": county_slug, "g": rings}
         if re.fullmatch(r"\d{2}[0-9A-Za-z ]{6,22}", acct):
@@ -999,30 +1036,145 @@ def _compact_polygon_features(raw_json: bytes):
     return items
 
 
-def _fetch_parcels(params: dict) -> list[dict]:
+def _read_parcel_page(params: dict) -> tuple[list[dict], dict]:
     query = urlencode({
         **params,
         "outFields": "ACCTID,JURSCODE,MAP,GRID,PARCEL,PLTLIBER,PLTFOLIO,DR1LIBER,DR1FOLIO",
         "outSR": "4326",
         "returnGeometry": "true",
         "geometryPrecision": "6",
+        "orderByFields": params.get("orderByFields") or "OBJECTID",
         "f": "geojson",
     })
     req = Request(PARCEL_QUERY_URL + "?" + query, headers={
         "User-Agent": "FileMapMD/0.9 (local civil engineering catalog)",
         "Accept": "application/json",
     })
-    try:
-        with urlopen(req, timeout=12) as response:
-            raw = response.read(MAX_PARCEL_BYTES + 1)
-    except (OSError, URLError) as exc:
-        raise AppError("Parcel boundaries are unavailable offline.", 502) from exc
+    last_exc = None
+    raw = b""
+    with _PARCEL_FETCH_GATE:
+        for attempt in range(PARCEL_FETCH_RETRIES + 1):
+            try:
+                with urlopen(req, timeout=PARCEL_FETCH_TIMEOUT) as response:
+                    raw = response.read(MAX_PARCEL_BYTES + 1)
+                last_exc = None
+                break
+            except HTTPError as exc:
+                last_exc = exc
+                if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == PARCEL_FETCH_RETRIES:
+                    break
+                delay = min(8.0, 0.4 * (2 ** attempt))
+                retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+                if exc.code == 429 and str(retry_after).isdigit():
+                    delay = max(delay, min(20.0, float(retry_after)))
+                time.sleep(delay)
+            except (OSError, URLError) as exc:
+                last_exc = exc
+                if attempt == PARCEL_FETCH_RETRIES:
+                    break
+                time.sleep(min(8.0, 0.4 * (2 ** attempt)))
+    if last_exc is not None:
+        raise AppError("Parcel boundaries are unavailable offline.", 502) from last_exc
     if len(raw) > MAX_PARCEL_BYTES:
         raise AppError("Parcel boundary response exceeded size limit.", 502)
     try:
-        return _compact_polygon_features(raw)
+        payload = json.loads(raw)
+        items = _compact_polygon_features(raw)
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise AppError("Unexpected parcel boundary response.", 502) from exc
+    if not isinstance(payload, dict):
+        raise AppError("Unexpected parcel boundary response.", 502)
+    return items, payload
+
+
+def _parcel_query_count(params: dict) -> int | None:
+    query = urlencode({
+        "where": params.get("where") or "1=1",
+        **{k: params[k] for k in ("geometry", "geometryType", "inSR", "spatialRel") if k in params},
+        "returnCountOnly": "true",
+        "f": "json",
+    })
+    req = Request(PARCEL_QUERY_URL + "?" + query, headers={
+        "User-Agent": "FileMapMD/0.9 (local civil engineering catalog)",
+        "Accept": "application/json",
+    })
+    try:
+        with _PARCEL_FETCH_GATE:
+            with urlopen(req, timeout=PARCEL_FETCH_TIMEOUT) as response:
+                payload = json.loads(response.read(MAX_PARCEL_BYTES + 1))
+        count = payload.get("count")
+        return int(count) if count is not None else None
+    except (OSError, URLError, ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def _merge_parcel_pages(pages: list[list[dict]]) -> list[dict]:
+    merged = []
+    seen = set()
+    for items in pages:
+        for item in items:
+            key = (item.get("county", ""), item.get("id", ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+    return merged
+
+
+def _fetch_parcels(params: dict) -> list[dict]:
+    """Fetch every MD iMAP parcel intersecting the query, paging past maxRecordCount."""
+    # Single-record lookups (parcel_shape) stay unpaged.
+    requested = str(params.get("resultRecordCount") or "")
+    if requested == "1" and "geometry" not in params:
+        items, _payload = _read_parcel_page(params)
+        return items
+    count = _parcel_query_count(params) if "geometry" in params else None
+    if count == 0:
+        return []
+    if count is not None and count > 0:
+        pages_needed = (count + PARCEL_PAGE_SIZE - 1) // PARCEL_PAGE_SIZE
+        if pages_needed > PARCEL_MAX_PAGES:
+            raise AppError("Parcel boundary query exceeded the page limit.", 502)
+        offsets = [i * PARCEL_PAGE_SIZE for i in range(pages_needed)]
+
+        def _page(offset):
+            items, _payload = _read_parcel_page({
+                **params,
+                "resultOffset": str(offset),
+                "resultRecordCount": str(PARCEL_PAGE_SIZE),
+            })
+            return items
+
+        if len(offsets) == 1:
+            return _merge_parcel_pages([_page(0)])
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return _merge_parcel_pages(list(pool.map(_page, offsets)))
+    merged = []
+    seen = set()
+    offset = 0
+    for _page in range(PARCEL_MAX_PAGES):
+        page_params = {
+            **params,
+            "resultOffset": str(offset),
+            "resultRecordCount": str(PARCEL_PAGE_SIZE),
+        }
+        items, payload = _read_parcel_page(page_params)
+        features = payload.get("features") if isinstance(payload.get("features"), list) else []
+        if not features:
+            break
+        for item in items:
+            key = (item.get("county", ""), item.get("id", ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+        exceeded = _exceeded_transfer_limit(payload)
+        if len(features) < PARCEL_PAGE_SIZE and not exceeded:
+            break
+        offset += len(features)
+    else:
+        raise AppError("Parcel boundary query exceeded the page limit.", 502)
+    return merged
 
 
 def _sample_lot_polygon(rec: dict):
@@ -1520,7 +1672,7 @@ class MapService:
         except (OSError, sqlite3.Error, ValueError, TypeError, zlib.error):
             return None
 
-    def _local_polygons_for_bbox(self, min_lon, max_lon, min_lat, max_lat, limit: int = 4000):
+    def _local_polygons_for_bbox(self, min_lon, max_lon, min_lat, max_lat, limit: int | None = None):
         """Read polygons from local county SQLite DBs overlapping bbox, tracking uncovered counties."""
         found_items = []
         covered_slugs = set()
@@ -1544,11 +1696,15 @@ class MapService:
                         uncovered_slugs.add(slug)
                         continue
                     covered_slugs.add(slug)
-                    rows = conn.execute(
+                    sql = (
                         "SELECT p.account, p.geom FROM polygon_rtree r JOIN polygons p ON p.rowid=r.id "
-                        "WHERE r.max_lon>=? AND r.min_lon<=? AND r.max_lat>=? AND r.min_lat<=? LIMIT ?",
-                        (min_lon, max_lon, min_lat, max_lat, limit),
+                        "WHERE r.max_lon>=? AND r.min_lon<=? AND r.max_lat>=? AND r.min_lat<=?"
                     )
+                    params = [min_lon, max_lon, min_lat, max_lat]
+                    if limit is not None:
+                        sql += " LIMIT ?"
+                        params.append(limit)
+                    rows = conn.execute(sql, params)
                     for account, blob in rows:
                         rings = json.loads(zlib.decompress(blob).decode("ascii"))
                         found_items.append({"id": account, "county": slug, "g": rings})
@@ -1595,7 +1751,7 @@ class MapService:
                 and min_lon - pad <= rec["lon"] <= max_lon + pad
             ]
             return mvt_encoder.encode_parcels_tile(items, z, x, y)
-        cache_path = self.tile_dir / "mvt" / "v2" / str(z) / str(x) / f"{y}.pbf"
+        cache_path = self.tile_dir / "mvt" / "v3" / str(z) / str(x) / f"{y}.pbf"
         db_stamp = self._local_polygon_db_stamp()
         try:
             if cache_path.exists():
@@ -1605,13 +1761,61 @@ class MapService:
                     return cache_path.read_bytes()
         except OSError:
             pass
-        limit = PARCEL_MVT_LIMITS.get(z, 6000)
-        local_items, _covered, _uncovered = self._local_polygons_for_bbox(
-            min_lon, max_lon, min_lat, max_lat, limit=limit
+        flight_key = f"mvt/{z}/{x}/{y}"
+        with self._singleflight_lock(flight_key):
+            try:
+                if cache_path.exists():
+                    st = cache_path.stat()
+                    if cache_only or st.st_mtime >= db_stamp:
+                        self._touch(cache_path)
+                        return cache_path.read_bytes()
+            except OSError:
+                pass
+            items, complete = self._parcel_items_for_bbox(
+                min_lon, max_lon, min_lat, max_lat, cache_only=cache_only
+            )
+            data = mvt_encoder.encode_parcels_tile(items, z, x, y)
+            if complete:
+                self._safe_write(cache_path, data)
+            return data
+
+    def _parcel_items_for_bbox(self, min_lon, max_lon, min_lat, max_lat, *, cache_only=False):
+        """Return (items, complete) for a parcel tile bbox from local DBs and optional remote paging."""
+        local_items, covered, uncovered = self._local_polygons_for_bbox(
+            min_lon, max_lon, min_lat, max_lat
         )
-        data = mvt_encoder.encode_parcels_tile(local_items, z, x, y)
-        self._safe_write(cache_path, data)
-        return data
+        if covered and not uncovered:
+            return local_items, True
+        if self.offline or cache_only:
+            if local_items or covered:
+                return local_items, False
+            self._require_online(cache_only)
+        target_jurs = (
+            ",".join(f"'{maryland.COUNTIES[s]['jurscode']}'" for s in sorted(uncovered))
+            if covered else ALL_JURSCODES
+        )
+        try:
+            remote_items = self.parcel_fetcher({
+                "geometry": f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f}",
+                "geometryType": "esriGeometryEnvelope",
+                "inSR": "4326",
+                "spatialRel": "esriSpatialRelIntersects",
+                "where": f"JURSCODE IN ({target_jurs}) AND ACCTID IS NOT NULL AND ACCTID<>'ROW' AND ACCTID<>'NO ID'",
+            })
+        except AppError:
+            if local_items or covered:
+                return local_items, False
+            raise
+        if not covered:
+            return remote_items, True
+        seen = {(it.get("county", ""), it.get("id", "")) for it in local_items}
+        merged = list(local_items)
+        for it in remote_items:
+            key = (it.get("county", ""), it.get("id", ""))
+            if key not in seen and key[0] not in covered:
+                seen.add(key)
+                merged.append(it)
+        return merged, True
 
     def _local_polygon_at(self, slugs, lon: float, lat: float):
         """Return (county_slug, account) for the smallest local parcel polygon containing (lon, lat)."""
@@ -1695,49 +1899,31 @@ class MapService:
         local_items, covered, uncovered = self._local_polygons_for_bbox(min_lon, max_lon, min_lat, max_lat)
         if covered and not uncovered:
             return local_items
-        cache_path = self.tile_dir / "parcels" / str(z) / str(x) / f"{y}.json"
-        remote_items = None
+        cache_path = self.tile_dir / "parcels" / "v2" / str(z) / str(x) / f"{y}.json"
         if self._usable(cache_path, cache_only):
             try:
                 data = json.loads(cache_path.read_text("utf8"))
                 if isinstance(data, list):
                     self._touch(cache_path)
                     remote_items = data
+                    if not covered:
+                        return remote_items
+                    seen = {(it.get("county", ""), it.get("id", "")) for it in local_items}
+                    merged = list(local_items)
+                    for it in remote_items:
+                        key = (it.get("county", ""), it.get("id", ""))
+                        if key not in seen and key[0] not in covered:
+                            seen.add(key)
+                            merged.append(it)
+                    return merged
             except (OSError, ValueError):
                 pass
-        if remote_items is None:
-            if covered and (self.offline or cache_only):
-                return local_items
-            self._require_online(cache_only)
-            target_jurs = (
-                ",".join(f"'{maryland.COUNTIES[s]['jurscode']}'" for s in sorted(uncovered))
-                if covered else ALL_JURSCODES
-            )
-            try:
-                remote_items = self.parcel_fetcher({
-                    "geometry": f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f}",
-                    "geometryType": "esriGeometryEnvelope",
-                    "inSR": "4326",
-                    "spatialRel": "esriSpatialRelIntersects",
-                    "where": f"JURSCODE IN ({target_jurs}) AND ACCTID IS NOT NULL AND ACCTID<>'ROW' AND ACCTID<>'NO ID'",
-                    "resultRecordCount": "1000",
-                })
-            except AppError:
-                if covered:
-                    return local_items
-                raise
-            if not covered:
-                self._safe_write(cache_path, json.dumps(remote_items, separators=(",", ":")).encode("utf8"))
-        if not covered:
-            return remote_items
-        seen = {(it.get("county", ""), it.get("id", "")) for it in local_items}
-        merged = list(local_items)
-        for it in remote_items:
-            key = (it.get("county", ""), it.get("id", ""))
-            if key not in seen and key[0] not in covered:
-                seen.add(key)
-                merged.append(it)
-        return merged
+        items, complete = self._parcel_items_for_bbox(
+            min_lon, max_lon, min_lat, max_lat, cache_only=cache_only
+        )
+        if complete:
+            self._safe_write(cache_path, json.dumps(items, separators=(",", ":")).encode("utf8"))
+        return items
 
     def parcel_shape(self, account: str, county: str = "calvert", *, cache_only=False):
         """Return the GIS reference polygon for one Maryland county tax account."""

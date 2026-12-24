@@ -83,6 +83,18 @@ def _clip_ring(pts: list[tuple[float, float]], min_v: int, max_v: int) -> list[t
     return pts
 
 
+def _lonlat(pt) -> tuple[float, float] | None:
+    """Return a finite lon/lat pair from a 2D or 3D coordinate, or None if unusable."""
+    try:
+        lon = float(pt[0])
+        lat = float(pt[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not math.isfinite(lon) or not math.isfinite(lat):
+        return None
+    return lon, lat
+
+
 def _project_ring(ring, n: int, x: int, y: int, extent: int) -> list[tuple[float, float]]:
     pts: list[tuple[float, float]] = []
     pi = math.pi
@@ -91,7 +103,11 @@ def _project_ring(ring, n: int, x: int, y: int, extent: int) -> list[tuple[float
     inv_pi = 1.0 / pi
     log = math.log
     tan = math.tan
-    for lon, lat in ring:
+    for raw in ring or ():
+        parsed = _lonlat(raw)
+        if parsed is None:
+            continue
+        lon, lat = parsed
         px = (((lon + 180.0) / 360.0) * n - x) * extent
         if lat > 85.05112878:
             lat = 85.05112878
@@ -257,7 +273,10 @@ def encode_parcels_tile(
         rings = item.get("g")
         if not rings:
             continue
-        geom_bytes, centroid_pt = _encode_polygon_and_centroid(rings, z, x, y, extent, clip_buf, min_area)
+        try:
+            geom_bytes, centroid_pt = _encode_polygon_and_centroid(rings, z, x, y, extent, clip_buf, min_area)
+        except (TypeError, ValueError, OverflowError):
+            continue
         if not geom_bytes and centroid_pt is None:
             continue
         county = str(item.get("county") or "")

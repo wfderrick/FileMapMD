@@ -2679,6 +2679,8 @@ function mapLibreStyle(st) {
         maxzoom: 15,
         bounds: MAP_TILE_BOUNDS,
         promoteId: { parcels: "key", centroids: "key" },
+        // MapLibre vector tiles are 512px, so tile z matches map zoom. Lot lines
+        // therefore appear at LOT_MIN_ZOOM_LIBRE (13) in every Maryland county.
       },
       companyShapes: { type: "geojson", data: mapEmptyFC(), promoteId: "key" },
       selectedShape: { type: "geojson", data: mapEmptyFC() },
@@ -3227,7 +3229,10 @@ function mapLibreBind(st) {
   });
   map.on("error", ev => {
     const msg = String(ev?.error?.message || ev?.error || "");
-    if (msg) st.failedTiles.set("gl/" + (ev?.sourceId || "map"), Date.now());
+    if (!msg) return;
+    // Empty 204 parcel tiles are valid (water / no lots). Do not lock the source.
+    if (/\b204\b/.test(msg) && (ev?.sourceId === "parcels" || /parcels/.test(msg))) return;
+    st.failedTiles.set("gl/" + (ev?.sourceId || "map"), Date.now());
   });
 }
 
