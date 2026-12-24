@@ -181,7 +181,7 @@ Map colors:
 
 Treat county lot lines as **reference information**. For boundary work, check the survey or recorded plat.
 
-Map backgrounds: **Plain** uses local data only. **Road** needs online mode. **Satellite** can show **Labels**. Turn on **Lots** to see parcel outlines when zoomed in. **Layers & Counties** can also show flood zones (FEMA), wetlands (MD DNR), contours (USGS), and easements (MD). Online map requests can disclose the viewed area and public tax accounts to those public map providers. For a library that should stay local, open **Offline** and select **Cache only for this library**.
+The interactive map uses GPU-accelerated MapLibre GL JS, vendored under `static/vendor/` so Plain view and Cache only mode stay fully offline. Map backgrounds: **Plain** uses local data only. **Road** needs online mode. **Satellite** can show **Labels**. Turn on **Lots** to see parcel outlines when zoomed in. **Layers & Counties** can also show flood zones (FEMA), wetlands (MD DNR), contours (USGS), and easements (MD). Online map requests can disclose the viewed area and public tax accounts to those public map providers. For a library that should stay local, open **Offline** and select **Cache only for this library**.
 
 #### Maryland county lookup
 
@@ -906,7 +906,7 @@ Run `python -B -m unittest discover -v` from the repository root. Tests create d
 
 - `cad_tools.py` connects drawing inspection, reference status and workstation launching to the library. The optional .NET components live in `cad/Reader` and `cad/Palette`.
 - `prior_work.py` groups assigned work, reviews file relationships and tracks confirmed issues. `property_coordinates.py` indexes matching county coordinates for the staff portal.
-- `parcel_map.py` builds the cached offline spatial index, status classifications, and Haversine neighboring-property search for the interactive map (`static/map.js`, `static/map.css`).
+- `parcel_map.py` builds the cached offline spatial index, status classifications, and Haversine neighboring-property search for the interactive map (`static/map.js`, `static/map.css`, vendored MapLibre GL JS in `static/vendor/`).
 - `maryland.py` maintains searchable snapshots for all 24 Maryland jurisdictions and relates them to company records by tax account.
 - `pdf_index.py` manages the content queue. `pdf_task.py` runs `pdf_extract.py` and `ocr_engine.py` in a separate process. Run `.pdf-venv\Scripts\python.exe -B -m unittest discover -v` to include the optional PDF tests.
 - `library.py` owns the schema, search index, metadata, file storage, and revision history. `filemap_env.py` reads `FILEMAPMD_*` settings and falls back to `FILEMAP_*`, then `SITEFILE_*`.

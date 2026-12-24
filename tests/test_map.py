@@ -356,11 +356,17 @@ class MapHttpTests(unittest.TestCase):
             conn.close()
 
     def test_live_and_demo_map_routes_are_isolated(self):
-        for asset in ("/map.js", "/map.css"):
-            _, body = self.get(asset)
+        for asset in ("/map.js", "/map.css", "/vendor/maplibre-gl.js", "/vendor/maplibre-gl.css",
+                      "/vendor/maplibre-gl-csp-worker.js", "/vendor/maplibre-gl-LICENSE.txt"):
+            headers, body = self.get(asset)
             self.assertTrue(body)
+            self.assertTrue(headers["ETag"])
         _, map_js = self.get("/map.js")
         _, map_css = self.get("/map.css")
+        _, libre_js = self.get("/vendor/maplibre-gl.js")
+        self.assertIn(b"maplibregl", libre_js)
+        self.assertIn(b"mapLibreInit", map_js)
+        self.assertIn(b"/vendor/maplibre-gl.js", map_js)
         self.assertIn(b"MAP_LOT_LINE", map_js)
         self.assertIn(b"rgba(200, 16, 46, 0.92)", map_js)
         self.assertIn(b"rgba(255, 77, 90, 0.96)", map_js)

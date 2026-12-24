@@ -55,6 +55,10 @@ ASSETS = {
     "/prior_work.css": ("prior_work.css", "text/css; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/map.css": ("map.css", "text/css; charset=utf-8"),
+    "/vendor/maplibre-gl.js": ("vendor/maplibre-gl.js", "text/javascript; charset=utf-8"),
+    "/vendor/maplibre-gl.css": ("vendor/maplibre-gl.css", "text/css; charset=utf-8"),
+    "/vendor/maplibre-gl-csp-worker.js": ("vendor/maplibre-gl-csp-worker.js", "text/javascript; charset=utf-8"),
+    "/vendor/maplibre-gl-LICENSE.txt": ("vendor/maplibre-gl-LICENSE.txt", "text/plain; charset=utf-8"),
     "/workflows.js": ("workflows.js", "text/javascript; charset=utf-8"),
     "/workflows.css": ("workflows.css", "text/css; charset=utf-8"),
     "/ajera.js": ("ajera.js", "text/javascript; charset=utf-8"),
@@ -227,7 +231,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; "
+        self.send_header("Content-Security-Policy", "default-src 'self'; worker-src 'self'; "
+                         "img-src 'self' data: blob:; base-uri 'none'; "
                          "frame-ancestors 'none'; object-src 'none'; form-action 'self'")
         self.sent = True
 
