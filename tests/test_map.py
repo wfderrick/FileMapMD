@@ -421,5 +421,217 @@ class MapHttpTests(unittest.TestCase):
         self.assertEqual(raw_mvt[0], 0x1A)  # Field 3 (layer), wire type 2
         self.get(f"/demo/api/map/parcels/12/100/100.pbf", status=404)
         self.get(f"/api/map/parcels/15/100/100.pbf", status=403)
+        # Statewide demo MVT tiles succeed for every supported zoom, including border counties.
+        for lat, lon in (
+            (39.508, -79.380),  # Garrett
+            (39.652, -78.762),  # Allegany
+            (38.336, -75.085),  # Worcester
+            (38.200, -76.450),  # St. Mary's
+            (39.290, -76.612),  # Baltimore City
+        ):
+            for z in (13, 14, 15):
+                x, y = parcel_map._latlon_to_tile(lat, lon, z)
+                conn = HTTPConnection("127.0.0.1", self.port, timeout=15)
+                try:
+                    conn.request("GET", f"/demo/api/map/parcels/{z}/{x}/{y}.pbf")
+                    res = conn.getresponse()
+                    body = res.read()
+                    self.assertIn(res.status, (200, 204), (lat, lon, z, res.status, body[:120]))
+                    if res.status == 200:
+                        self.assertEqual(res.headers["Content-Type"], "application/x-protobuf")
+                        self.assertEqual(body[0], 0x1A)
+                finally:
+                    conn.close()
+        _, map_js = self.get("/map.js")
+        self.assertIn(b"minzoom: 13", map_js)
+        self.assertIn(b"maxzoom: 15", map_js)
+        self.assertIn(b"LOT_MIN_ZOOM_LIBRE = 13.0", map_js)
+        self.assertIn(b"tileSize: 256", map_js)
         _, raw_cache = self.get("/api/map/cache")
         self.assertIn("limit_mb", json.loads(raw_cache))
+
+
+def _write_local_polygons(path, rows):
+    import sqlite3
+    import zlib
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS polygon_info (total INTEGER NOT NULL, refreshed TEXT NOT NULL)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS polygons (
+            account TEXT PRIMARY KEY, min_lon REAL NOT NULL, max_lon REAL NOT NULL,
+            min_lat REAL NOT NULL, max_lat REAL NOT NULL, geom BLOB NOT NULL
+        )""")
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS polygon_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat)")
+        conn.execute("DELETE FROM polygons")
+        conn.execute("DELETE FROM polygon_rtree")
+        packed = []
+        for account, rings in rows:
+            xs = [pt[0] for ring in rings for pt in ring]
+            ys = [pt[1] for ring in rings for pt in ring]
+            packed.append((account, min(xs), max(xs), min(ys), max(ys),
+                           zlib.compress(json.dumps(rings, separators=(",", ":")).encode("ascii"))))
+        conn.executemany(
+            "INSERT INTO polygons(account,min_lon,max_lon,min_lat,max_lat,geom) VALUES(?,?,?,?,?,?)",
+            packed,
+        )
+        conn.execute("""INSERT INTO polygon_rtree(id,min_lon,max_lon,min_lat,max_lat)
+            SELECT rowid, min_lon, max_lon, min_lat, max_lat FROM polygons""")
+        conn.execute("DELETE FROM polygon_info")
+        conn.execute("INSERT INTO polygon_info(total,refreshed) VALUES(?,?)", (len(packed), "2026-12-24T00:00:00+00:00"))
+        conn.commit()
+
+
+class ParcelTileRegressionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Library(Path(tmp.name))
+        self.dir = md.Directory(self.db)
+        self.addCleanup(self.dir.close)
+        md.sync(self.dir.path, sample=_make_county_rows())
+
+    def test_maryland_border_tiles_are_accepted_at_parcel_zooms(self):
+        svc = parcel_map.MapService(self.db, self.dir, parcel_fetcher=lambda params: [])
+        samples = []
+        for slug, info in md.COUNTIES.items():
+            b = info["bounds"]
+            samples.append((slug, (b["minLat"] + b["maxLat"]) / 2, (b["minLon"] + b["maxLon"]) / 2))
+            samples.append((slug + "-sw", b["minLat"] + 0.01, b["minLon"] + 0.01))
+            samples.append((slug + "-ne", b["maxLat"] - 0.01, b["maxLon"] - 0.01))
+        for slug, lat, lon in samples:
+            for z in (13, 14, 15):
+                x, y = parcel_map._latlon_to_tile(lat, lon, z)
+                data = svc.parcel_mvt_tile(z, x, y)
+                self.assertIsInstance(data, (bytes, bytearray), slug)
+                items = svc.parcel_tile(15, *parcel_map._latlon_to_tile(lat, lon, 15))
+                self.assertIsInstance(items, list, slug)
+
+    def test_dense_local_tile_returns_every_parcel_without_zoom_cap(self):
+        lat, lon = 38.538, -76.584
+        rows = []
+        for i in range(80):
+            d = 0.00015
+            plat = lat + (i % 10) * d
+            plon = lon + (i // 10) * d
+            ring = [[plon, plat], [plon + d, plat], [plon + d, plat + d], [plon, plat + d], [plon, plat]]
+            rows.append((f"01-{i:06d}", [ring]))
+        _write_local_polygons(self.dir.path, rows)
+        svc = parcel_map.MapService(self.db, self.dir, parcel_fetcher=lambda params: [])
+        tx, ty = parcel_map._latlon_to_tile(lat, lon, 13)
+        min_lat, max_lat, min_lon, max_lon = parcel_map._tile_bounds(13, tx, ty)
+        items, covered, _uncovered = svc._local_polygons_for_bbox(min_lon, max_lon, min_lat, max_lat)
+        self.assertGreaterEqual(len({item["id"] for item in items}), 80)
+        self.assertIn("calvert", covered)
+        mvt = svc.parcel_mvt_tile(13, tx, ty)
+        self.assertGreater(len(mvt), 20)
+        for z in (13, 14, 15):
+            data = svc.parcel_mvt_tile(z, *parcel_map._latlon_to_tile(lat, lon, z))
+            self.assertGreater(len(data), 20, z)
+        js = Path(__file__).resolve().parents[1].joinpath("static", "map.js").read_text(encoding="utf-8")
+        self.assertIn("minzoom: 13", js)
+        self.assertIn("maxzoom: 15", js)
+        self.assertIn("LOT_MIN_ZOOM_LIBRE = 13.0", js)
+        self.assertNotIn("PARCEL_MVT_LIMITS", Path(parcel_map.__file__).read_text(encoding="utf-8"))
+
+    def test_mvt_encoder_skips_degenerate_and_invalid_geometry(self):
+        import mvt_encoder
+        z, x, y = 15, *parcel_map._latlon_to_tile(38.535, -76.585, 15)
+        good = [[-76.586, 38.534], [-76.584, 38.534], [-76.584, 38.536], [-76.586, 38.534]]
+        items = [
+            {"id": "01-1", "county": "calvert", "g": [good]},
+            {"id": "01-2", "county": "calvert", "g": []},
+            {"id": "01-3", "county": "calvert", "g": [[[None, 1], [2, 3], [4, 5]]]},
+            {"id": "01-4", "county": "calvert", "g": [[[-76.586, 38.534, 12], [-76.584, 38.534, 12], [-76.584, 38.536, 12], [-76.586, 38.534, 12]]]},
+            {"id": "01-5", "county": "café", "g": [good]},
+            {"id": None, "county": None, "g": [good]},
+            {"id": "01-6", "county": "calvert", "g": [[[float("nan"), 38.5], [-76.58, 38.53], [-76.58, 38.54], [float("nan"), 38.5]]]},
+        ]
+        data = mvt_encoder.encode_parcels_tile(items, z, x, y)
+        self.assertGreater(len(data), 20)
+        self.assertEqual(data[0], 0x1A)
+
+    def test_transient_upstream_failure_is_not_cached(self):
+        calls = {"n": 0}
+        parcel = {"id": "01-100001", "county": "calvert", "g": [[[-76.584, 38.538], [-76.583, 38.538],
+                                                              [-76.583, 38.539], [-76.584, 38.539],
+                                                              [-76.584, 38.538]]]}
+
+        def flaky(params):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise AppError("Parcel boundaries are unavailable offline.", 502)
+            return [parcel]
+
+        svc = parcel_map.MapService(self.db, self.dir, parcel_fetcher=flaky)
+        tx, ty = parcel_map._latlon_to_tile(38.326, -76.460, 15)
+        with self.assertRaises(AppError) as first:
+            svc.parcel_tile(15, tx, ty)
+        self.assertEqual(first.exception.status, 502)
+        items = svc.parcel_tile(15, tx, ty)
+        self.assertEqual(items[0]["id"], "01-100001")
+        again = svc.parcel_tile(15, tx, ty)
+        self.assertEqual(again, items)
+        self.assertEqual(calls["n"], 2)
+        mvt_calls = {"n": 0}
+
+        def flaky_mvt(params):
+            mvt_calls["n"] += 1
+            if mvt_calls["n"] == 1:
+                raise AppError("Parcel boundaries are unavailable offline.", 502)
+            return [parcel]
+
+        mvt_svc = parcel_map.MapService(self.db, self.dir, parcel_fetcher=flaky_mvt)
+        mx, my = parcel_map._latlon_to_tile(38.538, -76.584, 15)
+        with self.assertRaises(AppError):
+            mvt_svc.parcel_mvt_tile(15, mx, my)
+        data = mvt_svc.parcel_mvt_tile(15, mx, my)
+        self.assertGreater(len(data), 20)
+        cached = mvt_svc.parcel_mvt_tile(15, mx, my)
+        self.assertEqual(cached, data)
+        self.assertEqual(mvt_calls["n"], 2)
+
+    def test_fetch_parcels_pages_past_max_record_count(self):
+        pages = {
+            0: {
+                "features": [
+                    {"properties": {"ACCTID": "0501000012", "JURSCODE": "CALV"},
+                     "geometry": {"type": "Polygon", "coordinates": [[[-76.46, 38.32], [-76.459, 38.32], [-76.459, 38.321], [-76.46, 38.32]]]}},
+                ] * 1000,
+                "exceededTransferLimit": True,
+            },
+            1000: {
+                "features": [
+                    {"properties": {"ACCTID": "0501000099", "JURSCODE": "CALV"},
+                     "geometry": {"type": "Polygon", "coordinates": [[[-76.46, 38.32], [-76.459, 38.32], [-76.459, 38.321], [-76.46, 38.32]]]}},
+                ],
+            },
+        }
+
+        class FakeResponse:
+            def __init__(self, payload):
+                self._payload = json.dumps(payload).encode()
+            def read(self, _n=None):
+                return self._payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            from urllib.parse import parse_qs, urlsplit
+            query = parse_qs(urlsplit(req.full_url).query)
+            if query.get("returnCountOnly", ["false"])[0] == "true":
+                return FakeResponse({"count": 1001})
+            offset = int(query.get("resultOffset", ["0"])[0])
+            return FakeResponse(pages[offset])
+
+        with patch("parcel_map.urlopen", fake_urlopen):
+            items = parcel_map._fetch_parcels({
+                "geometry": "-76.46,38.32,-76.45,38.33",
+                "geometryType": "esriGeometryEnvelope",
+                "inSR": "4326",
+                "spatialRel": "esriSpatialRelIntersects",
+                "where": "1=1",
+            })
+        ids = {item["id"] for item in items}
+        self.assertEqual(ids, {"01-000012", "01-000099"})

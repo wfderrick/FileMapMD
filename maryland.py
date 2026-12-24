@@ -615,14 +615,46 @@ def sync(path, progress=lambda n, total: None, cancelled=lambda: False, sample=N
         return _snapshot(conn)
 
 
+def _ring_lonlat(ring, precision=6):
+    out = []
+    if not ring:
+        return out
+    for pt in ring:
+        try:
+            lon = float(pt[0])
+            lat = float(pt[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if lon == lon and lat == lat and abs(lon) != float("inf") and abs(lat) != float("inf"):
+            out.append([round(lon, precision), round(lat, precision)])
+    return out
+
+
 def _extract_poly_rings(geom, precision=6):
     gtype = geom.get("type")
     coords = geom.get("coordinates")
     if gtype == "Polygon" and coords and coords[0]:
-        return [[[round(float(pt[0]), precision), round(float(pt[1]), precision)] for pt in coords[0]]]
+        ring = _ring_lonlat(coords[0], precision)
+        return [ring] if len(ring) >= 3 else []
     if gtype == "MultiPolygon" and coords:
-        return [[[round(float(pt[0]), precision), round(float(pt[1]), precision)] for pt in poly[0]] for poly in coords if poly and poly[0]]
+        rings = []
+        for poly in coords:
+            if not poly or not poly[0]:
+                continue
+            ring = _ring_lonlat(poly[0], precision)
+            if len(ring) >= 3:
+                rings.append(ring)
+        return rings
     return []
+
+
+def _exceeded_transfer_limit(payload) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("exceededTransferLimit"):
+        return True
+    props = payload.get("properties")
+    return isinstance(props, dict) and bool(props.get("exceededTransferLimit"))
 
 
 def _gis_clip(value, limit):
@@ -842,6 +874,7 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
             "outSR": "4326",
             "returnGeometry": "true",
             "geometryPrecision": "6",
+            "orderByFields": "OBJECTID",
             "resultOffset": str(offset),
             "resultRecordCount": str(POLYGON_BATCH),
             "f": "geojson",
@@ -850,6 +883,7 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
         features = payload.get("features")
         if not isinstance(features, list) or not features:
             break
+        exceeded = _exceeded_transfer_limit(payload)
         for feat in features:
             props = feat.get("properties") or {}
             acct = str(props.get("ACCTID") or "").strip()
@@ -868,7 +902,7 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
                 existing.extend(rings)
         fetched += len(features)
         progress(min(fetched, expected), expected)
-        if len(features) < POLYGON_BATCH:
+        if len(features) < POLYGON_BATCH and not exceeded:
             break
         offset += len(features)
         time.sleep(0.1)
