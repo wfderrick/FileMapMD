@@ -85,9 +85,9 @@ COUNTIES = {
                         {"minLat": 39.431, "maxLat": 39.733, "minLon": -79.077, "maxLon": -78.305}),
     "anne-arundel": _county("anne-arundel", "02", "ANNE", "AA", "003", "Anne Arundel County", "Anne Arundel",
                             {"minLat": 38.710, "maxLat": 39.240, "minLon": -76.840, "maxLon": -76.400}),
-    "baltimore-county": _county("baltimore-county", "03", "BACO", "BA", "005", "Baltimore County", "Baltimore County",
+    "baltimore-county": _county("baltimore-county", "04", "BACO", "BA", "005", "Baltimore County", "Baltimore County",
                                 {"minLat": 39.192, "maxLat": 39.731, "minLon": -76.901, "maxLon": -76.320}),
-    "baltimore-city": _county("baltimore-city", "04", "BACI", "BC", "510", "Baltimore City", "Baltimore City",
+    "baltimore-city": _county("baltimore-city", "03", "BACI", "BC", "510", "Baltimore City", "Baltimore City",
                               {"minLat": 39.187, "maxLat": 39.382, "minLon": -76.721, "maxLon": -76.520}),
     "calvert": _county("calvert", "05", "CALV", "CA", "009", "Calvert County", "Calvert",
                        {"minLat": 38.316, "maxLat": 38.769, "minLon": -76.695, "maxLon": -76.381}),
@@ -175,7 +175,7 @@ _HOUSE_NUMBER = re.compile(r"^\d+\s+")
 _QUERY_TOKEN = re.compile(r"[^\W_]+")
 _QUERY_VALUE = re.compile(r"(?:[A-Za-z]{0,2}\d+[A-Za-z]{0,3}|[A-Za-z])")
 _ACREAGE = re.compile(r"\d{1,12}(?:\.\d{1,10})?")
-_ACCOUNT_KEY = re.compile(r"[0-9]{8,20}")
+_ACCOUNT_KEY = re.compile(r"[0-9]{2}[0-9A-Za-z ]{6,22}")
 _CALVERT_KEY = re.compile(r"05[0-9]{8}")
 
 
@@ -226,9 +226,10 @@ def parse_legal_details(record):
 
 def format_county_account(code: str, district: str, number: str) -> str:
     """Format an SDAT account key as district-account for any Maryland jurisdiction."""
-    if code in ("05", "09", "19") and len(district) == 2 and re.fullmatch(r"\d{6}", number):
-        return f"{district}-{number}"
-    return f"{district}-{number}" if district and number else (district + number)
+    clean_num = re.sub(r"\s+", "", number).upper() if code not in ("05", "09", "19") else number
+    if code in ("05", "09", "19") and len(district) == 2 and re.fullmatch(r"\d{6}", clean_num):
+        return f"{district}-{clean_num}"
+    return f"{district}-{clean_num}" if district and clean_num else (district + clean_num)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS info (total INTEGER, refreshed TEXT, source_stamp INTEGER);
 CREATE TABLE IF NOT EXISTS accounts (
@@ -955,33 +956,38 @@ def normalize_county_account(county_slug: str, value: str) -> str:
     meta = COUNTIES.get(county_slug)
     if not meta:
         return ""
-    compact = re.sub(r"[\s.-]", "", (value or "").strip())
-    if not re.fullmatch(r"\d{6,20}", compact):
-        return ""
+    raw_value = (value or "").strip()
+    compact = re.sub(r"[\s.-]", "", raw_value).upper()
     code = meta["code"]
     if county_slug == "calvert":
+        if not re.fullmatch(r"\d{6,20}", compact):
+            return ""
         try:
             return account_id(compact)
         except ValueError:
             return ""
     # Strip optional leading 2-digit county code when length indicates it's included.
     if county_slug in ("charles", "st-marys"):
+        if not re.fullmatch(r"\d{6,20}", compact):
+            return ""
         if len(compact) == 10 and compact.startswith(code):
             compact = compact[2:]
         if len(compact) == 8:
             return f"{compact[:2]}-{compact[2:]}"
         return ""
-    # Remaining Maryland jurisdictions use a 2-digit district plus a variable-length account.
-    raw_value = (value or "").strip()
+    # Remaining Maryland jurisdictions use a 2-digit district plus a variable-length account,
+    # which can include block/lot suffix letters (e.g., Baltimore City 0311100549 030A).
+    if not re.fullmatch(r"\d{2}[0-9A-Z]{4,18}", compact):
+        return ""
     if "-" in raw_value:
-        parts = [re.sub(r"\D", "", p) for p in raw_value.split("-") if p.strip()]
-        if len(parts) == 3 and parts[0] == code and len(parts[1]) == 2:
+        parts = [re.sub(r"[^0-9A-Za-z]", "", p).upper() for p in raw_value.split("-") if p.strip()]
+        if len(parts) == 3 and parts[0] == code and re.fullmatch(r"\d{2}", parts[1]):
             return f"{parts[1]}-{parts[2]}"
-        if len(parts) == 2 and len(parts[0]) == 2 and len(parts[1]) >= 4:
+        if len(parts) == 2 and re.fullmatch(r"\d{2}", parts[0]) and len(parts[1]) >= 4:
             return f"{parts[0]}-{parts[1]}"
     if compact.startswith(code) and len(compact) >= 8:
         compact = compact[2:]
-    if len(compact) >= 6:
+    if len(compact) >= 6 and compact[:2].isdigit():
         return f"{compact[:2]}-{compact[2:]}"
     return ""
 

@@ -26,6 +26,9 @@ const MAP_ATTRIBUTION = {
   satellite: "Imagery © Esri, Maxar, Earthstar Geographics",
 };
 const PARCEL_TILE_ZOOM = 15;
+const LOT_MIN_ZOOM_CANVAS = 14.0;
+const LOT_MIN_ZOOM_LIBRE = 13.0;
+const lotMinZoom = st => (st?.map ? LOT_MIN_ZOOM_LIBRE : LOT_MIN_ZOOM_CANVAS);
 const MAX_PARCEL_TILES = 320;
 const MAX_PARCEL_INFLIGHT = 6;
 const MAP_OVERLAY_META = [
@@ -63,6 +66,7 @@ function mapDestroy() {
   clearTimeout(mapState.countyTimer);
   clearTimeout(mapState.gisTimer);
   clearTimeout(mapState.glSyncTimer);
+  clearTimeout(mapState.glParcelTimer);
   mapState.viewportCtrl?.abort();
   for (const ctrl of mapState.bgCtrls?.values() || []) ctrl.abort();
   for (const ctrl of mapState.gisCtrls?.values() || []) ctrl.abort();
@@ -138,7 +142,7 @@ function worldYToLat(wy, zoom) {
 function mapPxPerFoot(st) {
   const lat = st.map ? st.map.getCenter().lat : st.centerLat;
   const zoom = st.map ? st.map.getZoom() : st.zoom;
-  const metersPerPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
+  const metersPerPx = ((st.map ? 78271.51696 : 156543.03392) * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
   return 1 / (metersPerPx * METERS_TO_FEET);
 }
 
@@ -602,7 +606,7 @@ function mapUpdateStatus(st) {
       }
     }
   }
-  if (st.showLots && st.zoom >= 14.2) {
+  if (st.showLots && st.zoom >= lotMinZoom(st)) {
     parts.push(demo ? "Sample lot lines" : "Parcels © MD iMAP");
   }
   if (!parts.length) {
@@ -632,11 +636,16 @@ function mapStartParcelTile(st, tx, ty) {
   fetch(`${apiBase}map/parcels/${PARCEL_TILE_ZOOM}/${tx}/${ty}?offline=${offlineFlag(st)}`)
     .then(r => { if (!r.ok) throw Error(); return r.json(); })
     .then(items => {
-      rec.items = Array.isArray(items) ? mapPreprojectGis(items, false) : [];
+      rec.items = Array.isArray(items)
+        ? (st.map ? mapPrepParcelGl(items) : mapPreprojectGis(items, true))
+        : [];
       rec.loading = false;
       st.parcelVersion = (st.parcelVersion || 0) + 1;
       if (st.failedParcels.delete(key)) mapUpdateStatus(st);
-      if (mapState === st) mapRequestDraw(st);
+      if (mapState === st) {
+        if (st.map) mapLibreScheduleParcelSync(st);
+        else mapRequestDraw(st);
+      }
     })
     .catch(() => {
       st.parcelTiles.delete(key);
@@ -682,7 +691,7 @@ function mapLoadParcelTile(st, tx, ty, vis) {
 }
 
 function mapVisiblePolygons(st) {
-  if (!st.showLots || st.zoom < 14.2) return [];
+  if (!st.showLots || st.zoom < lotMinZoom(st)) return [];
   const z = PARCEL_TILE_ZOOM;
   const n = 1 << z;
   const bounds = mapViewBounds(st);
@@ -805,7 +814,7 @@ function mapPointInProjRing(mx, my, arr) {
 }
 
 function mapFindPolygonAt(st, lon, lat) {
-  if (!st.showLots || st.zoom < 14.2) return null;
+  if (!st.showLots || st.zoom < lotMinZoom(st)) return null;
   const mx = (lon + 180) / 360;
   const my = latToNormY(lat);
   for (const [key, tile] of st.parcelTiles) {
@@ -1011,7 +1020,7 @@ function mapDraw(st) {
     }
   }
 
-  // Real Maryland parcel boundary polygons (visible at zoom >= 14.2)
+  // Real Maryland parcel boundary polygons (visible at zoom >= lotMinZoom)
   const polys = mapVisiblePolygons(st);
   const statusByPan = new Map();
   for (const p of st.company) statusByPan.set(parcelKey(p), p.status);
@@ -1214,7 +1223,7 @@ function mapDraw(st) {
   ctx.restore();
 
   mapScaleBar(st, ctx, w, h);
-  const statusKey = `${st.zoom >= 14.2}|${st.basemap}|${cacheOnly(st)}|${st.showLots}|${st.failedParcels.size > 0}|${st.failedTiles.size}|${[...st.overlays].join(",")}`;
+  const statusKey = `${st.zoom >= lotMinZoom(st)}|${st.basemap}|${cacheOnly(st)}|${st.showLots}|${st.failedParcels.size > 0}|${st.failedTiles.size}|${[...st.overlays].join(",")}`;
   if (st._lastStatusKey !== statusKey) {
     st._lastStatusKey = statusKey;
     mapUpdateStatus(st);
@@ -1288,7 +1297,7 @@ async function mapFetchViewport(st) {
     maxLat: maxLat.toFixed(5),
     minLon: minLon.toFixed(5),
     maxLon: maxLon.toFixed(5),
-    include_public: st.zoom >= 12.2 ? "1" : "0",
+    include_public: !st.map && st.zoom >= 12.2 ? "1" : "0",
     counties: [...st.counties].join(",") || "calvert",
   });
   if (st.status) params.set("status", st.status);
@@ -1611,7 +1620,9 @@ async function mapLoadSelectedShape(st, account, county = "calvert") {
   try {
     const res = await request("map/parcel-shape?account=" + encodeURIComponent(account) + "&county=" + encodeURIComponent(county) + "&offline=" + offline);
     if (mapState !== st || selection !== st.selectionRequest || offline !== offlineFlag(st)) return;
-    st.selectedShape = res.shape ? mapPreprojectGis([res.shape], false)[0] : null;
+    st.selectedShape = res.shape
+      ? (st.map ? mapPrepParcelGl([res.shape])[0] : mapPreprojectGis([res.shape], true)[0])
+      : null;
     message = res.shape
       ? (res.shape.source === "local"
           ? `Local boundary${res.shape.saved_at ? " · saved " + res.shape.saved_at : ""}`
@@ -1969,7 +1980,7 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
   };
   mapState = st;
   mapFitBounds(st, summary.bounds, 0.06);
-  st.minZoom = Math.max(8.0, Math.min(st.zoom - 1.2, 9.5));
+  st.minZoom = useLibre ? mapLibreMinZoomForBounds(st) : Math.max(8.0, Math.min(st.zoom - 1.2, 9.5));
 
   st.onResize = () => {
     if (!stage.isConnected) return;
@@ -2390,6 +2401,11 @@ async function mapRenderCountyList(st, host) {
           const p = st.selected.parcel;
           mapSelectAccount(st, p.parcel_id, false, p.county_slug);
         }
+        if (st.map) {
+          st._glMvtVersion = (st._glMvtVersion || 0) + 1;
+          const mvtSrc = st.map.getSource("parcels");
+          if (mvtSrc?.setTiles) mvtSrc.setTiles([mapLibreParcelMvtUrl(st)]);
+        }
       }
       toast(c.error ? `${c.short}: ${c.error}` : `${c.name} ready (${c.total.toLocaleString()} accounts)`);
     }
@@ -2417,7 +2433,7 @@ function mapOpenCacheDialog(st) {
     if (!dlg.open) return;
 
     const labels = [["road", "Road map"], ["satellite", "Satellite"], ["labels", "Labels"],
-                    ["roads", "Roads overlay"], ["overlays", "GIS overlays"], ["parcels", "Lot tiles"], ["shapes", "Lot shapes"]];
+                    ["roads", "Roads overlay"], ["overlays", "GIS overlays"], ["mvt", "Vector lots"], ["parcels", "Lot tiles"], ["shapes", "Lot shapes"]];
     const body = $("#mapCacheBody", dlg);
     body.innerHTML = `<p>Using <b>${mapFormatBytes(data.bytes)}</b> of <b>${data.limit_mb} MB</b> cap (${data.files.toLocaleString()} cached files). Oldest items are automatically pruned when full.</p>
       <div class="mapCacheGrid">${labels.map(([k, name]) =>
@@ -2446,6 +2462,11 @@ function mapOpenCacheDialog(st) {
         st._parcelOutKey = "";
         st._parcelOut = null;
         st.selectedShape = null;
+        if (st.map) {
+          st._glMvtVersion = (st._glMvtVersion || 0) + 1;
+          const mvtSrc = st.map.getSource("parcels");
+          if (mvtSrc?.setTiles) mvtSrc.setTiles([mapLibreParcelMvtUrl(st)]);
+        }
         mapRequestDraw(st);
       }
       toast(`Cleared ${res.removed.toLocaleString()} cached files`);
@@ -2551,16 +2572,18 @@ function mapCirclePolygon(lon, lat, radiusFt, steps = 64) {
 function mapLibreMinZoomForBounds(st) {
   const width = Math.max(300, st.width || 800);
   const height = Math.max(360, st.height || 600);
-  const xSpan = Math.max(0.001, lonToWorldX(MD_VIEW_BOUNDS.maxLon, 0) - lonToWorldX(MD_VIEW_BOUNDS.minLon, 0));
-  const ySpan = Math.max(0.001, latToWorldY(MD_VIEW_BOUNDS.minLat, 0) - latToWorldY(MD_VIEW_BOUNDS.maxLat, 0));
-  const zx = Math.log2(width / xSpan);
-  const zy = Math.log2(height / ySpan);
-  return Math.max(8.0, Math.min(9.5, Math.max(zx, zy) + 0.02));
+  // MapLibre uses a 512px world at zoom 0 (vs 256px for OSM/Canvas2D tiles).
+  const world0 = 512;
+  const xSpan = Math.max(0.001, ((MD_VIEW_BOUNDS.maxLon - MD_VIEW_BOUNDS.minLon) / 360) * world0);
+  const ySpan = Math.max(0.001, (latToNormY(MD_VIEW_BOUNDS.minLat) - latToNormY(MD_VIEW_BOUNDS.maxLat)) * world0);
+  const fit = Math.min(Math.log2(width / xSpan), Math.log2(height / ySpan));
+  return Math.max(6.0, Math.min(8.0, fit));
 }
 
 function mapLibreApplyMinZoom(st) {
   if (!st.map) return;
-  const floor = Math.max(st.minZoom, mapLibreMinZoomForBounds(st));
+  const floor = mapLibreMinZoomForBounds(st);
+  st.minZoom = floor;
   st.map.setMinZoom(floor);
   if (st.map.getZoom() < floor) st.map.setZoom(floor);
 }
@@ -2577,9 +2600,16 @@ function mapLibreOverlayUrl(layer, st = mapState) {
   return `${apiBase}map/overlay/${layer}/{z}/{x}/{y}?offline=${mapRasterOffline(st)}`;
 }
 
+function mapLibreParcelMvtUrl(st = mapState) {
+  return `${apiBase}map/parcels/{z}/{x}/{y}.pbf?offline=${mapRasterOffline(st)}&v=2-${st?._glMvtVersion || 0}`;
+}
+
 function mapLibreRefreshRasterSources(st) {
   const map = st?.map;
-  if (!map?.isStyleLoaded()) return;
+  if (!map || !st._glLoaded) return;
+  const off = mapRasterOffline(st);
+  if (st._glRasterOffline === off) return;
+  st._glRasterOffline = off;
   for (const layer of ["road", "satellite", "roads", "labels"]) {
     const src = map.getSource(layer);
     if (src?.setTiles) src.setTiles([mapLibreTileUrl(layer, st)]);
@@ -2588,27 +2618,69 @@ function mapLibreRefreshRasterSources(st) {
     const src = map.getSource(layer);
     if (src?.setTiles) src.setTiles([mapLibreOverlayUrl(layer, st)]);
   }
+  const mvtSrc = map.getSource("parcels");
+  if (mvtSrc?.setTiles) mvtSrc.setTiles([mapLibreParcelMvtUrl(st)]);
+}
+
+function mapPrepParcelGl(items) {
+  for (const poly of items) {
+    if (poly._gl) continue;
+    let rings = poly.g;
+    if (!rings && poly._g) {
+      rings = poly._g.map(arr => {
+        const ring = [];
+        for (let i = 0; i < arr.length; i += 2) ring.push([arr[i] * 360 - 180, mapNormYToLat(arr[i + 1])]);
+        return ring;
+      });
+    }
+    const geom = mapRingsToGeometry(rings);
+    if (!geom) continue;
+    let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+    for (const ring of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const lon = ring[i][0], lat = ring[i][1];
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+    }
+    const sk = shapeKey(poly);
+    poly._gl = { type: "Feature", id: sk, geometry: geom, properties: { key: sk, id: poly.id, county: poly.county, status: "none" } };
+    poly._bbox = [minLon, maxLon, minLat, maxLat];
+  }
+  return items;
 }
 
 function mapLibreStyle(st) {
   const lot = mapLotStroke(st);
   const sat = st.basemap === "satellite";
+  const plain = st.basemap === "plain";
+  const road = st.basemap === "road";
   return {
     version: 8,
     sources: {
-      road: { type: "raster", tiles: [mapLibreTileUrl("road", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      satellite: { type: "raster", tiles: [mapLibreTileUrl("satellite", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      roads: { type: "raster", tiles: [mapLibreTileUrl("roads", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      labels: { type: "raster", tiles: [mapLibreTileUrl("labels", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      flood: { type: "raster", tiles: [mapLibreOverlayUrl("flood", st)], tileSize: 256, minzoom: 15, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      wetlands: { type: "raster", tiles: [mapLibreOverlayUrl("wetlands", st)], tileSize: 256, minzoom: 8, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      contours: { type: "raster", tiles: [mapLibreOverlayUrl("contours", st)], tileSize: 256, minzoom: 8, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
-      easements: { type: "raster", tiles: [mapLibreOverlayUrl("easements", st)], tileSize: 256, minzoom: 8, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      road: { type: "raster", tiles: [mapLibreTileUrl("road", st)], tileSize: 256, minzoom: 6, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      satellite: { type: "raster", tiles: [mapLibreTileUrl("satellite", st)], tileSize: 256, minzoom: 6, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      roads: { type: "raster", tiles: [mapLibreTileUrl("roads", st)], tileSize: 256, minzoom: 6, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      labels: { type: "raster", tiles: [mapLibreTileUrl("labels", st)], tileSize: 256, minzoom: 6, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      flood: { type: "raster", tiles: [mapLibreOverlayUrl("flood", st)], tileSize: 256, minzoom: 14, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      wetlands: { type: "raster", tiles: [mapLibreOverlayUrl("wetlands", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      contours: { type: "raster", tiles: [mapLibreOverlayUrl("contours", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
+      easements: { type: "raster", tiles: [mapLibreOverlayUrl("easements", st)], tileSize: 256, minzoom: 7, maxzoom: 19, bounds: MAP_TILE_BOUNDS },
       graticule: { type: "geojson", data: mapEmptyFC() },
-      gisFlood: { type: "geojson", data: mapEmptyFC() },
-      gisWetlands: { type: "geojson", data: mapEmptyFC() },
-      gisEasements: { type: "geojson", data: mapEmptyFC() },
-      parcels: { type: "geojson", data: mapEmptyFC(), promoteId: "key" },
+      gisFlood: { type: "geojson", data: mapEmptyFC(), maxzoom: 17, buffer: 64, tolerance: 0.5 },
+      gisWetlands: { type: "geojson", data: mapEmptyFC(), maxzoom: 17, buffer: 64, tolerance: 0.5 },
+      gisEasements: { type: "geojson", data: mapEmptyFC(), maxzoom: 17, buffer: 64, tolerance: 0.5 },
+      parcels: {
+        type: "vector",
+        tiles: [mapLibreParcelMvtUrl(st)],
+        minzoom: 13,
+        maxzoom: 15,
+        bounds: MAP_TILE_BOUNDS,
+        promoteId: { parcels: "key", centroids: "key" },
+      },
+      companyShapes: { type: "geojson", data: mapEmptyFC(), promoteId: "key" },
       selectedShape: { type: "geojson", data: mapEmptyFC() },
       background: { type: "geojson", data: mapEmptyFC() },
       radius: { type: "geojson", data: mapEmptyFC() },
@@ -2619,11 +2691,11 @@ function mapLibreStyle(st) {
     },
     layers: [
       { id: "background", type: "background", paint: { "background-color": sat ? "#1c2e33" : "#121417" } },
-      { id: "graticule", type: "line", source: "graticule", paint: { "line-color": "#2A2E36", "line-width": 1 } },
-      { id: "road", type: "raster", source: "road", layout: { visibility: "none" } },
-      { id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } },
-      { id: "roads", type: "raster", source: "roads", layout: { visibility: "none" }, paint: { "raster-opacity": 0.85 } },
-      { id: "labels", type: "raster", source: "labels", layout: { visibility: "none" }, paint: { "raster-opacity": 0.95 } },
+      { id: "graticule", type: "line", source: "graticule", layout: { visibility: plain ? "visible" : "none" }, paint: { "line-color": "#2A2E36", "line-width": 1 } },
+      { id: "road", type: "raster", source: "road", layout: { visibility: road ? "visible" : "none" } },
+      { id: "satellite", type: "raster", source: "satellite", layout: { visibility: sat ? "visible" : "none" } },
+      { id: "roads", type: "raster", source: "roads", layout: { visibility: sat && st.showLabels ? "visible" : "none" }, paint: { "raster-opacity": 0.85 } },
+      { id: "labels", type: "raster", source: "labels", layout: { visibility: sat && st.showLabels ? "visible" : "none" }, paint: { "raster-opacity": 0.95 } },
       { id: "ov-flood", type: "raster", source: "flood", layout: { visibility: "none" }, paint: { "raster-opacity": 0.65 } },
       { id: "ov-wetlands", type: "raster", source: "wetlands", layout: { visibility: "none" }, paint: { "raster-opacity": 0.65 } },
       { id: "ov-contours", type: "raster", source: "contours", layout: { visibility: "none" }, paint: { "raster-opacity": 0.85 } },
@@ -2634,34 +2706,37 @@ function mapLibreStyle(st) {
       { id: "gis-wetlands-line", type: "line", source: "gisWetlands", paint: { "line-color": ["get", "stroke"], "line-width": 1 } },
       { id: "gis-easements-fill", type: "fill", source: "gisEasements", paint: { "fill-color": ["get", "fill"], "fill-opacity": 1 } },
       { id: "gis-easements-line", type: "line", source: "gisEasements", paint: { "line-color": ["get", "stroke"], "line-width": 1 } },
-      { id: "parcel-fill", type: "fill", source: "parcels", minzoom: 14.2, paint: {
-        "fill-color": ["case",
-          ["boolean", ["feature-state", "selected"], false], sat ? "rgba(255,59,74,0.30)" : "rgba(200,16,46,0.24)",
-          ["boolean", ["feature-state", "hover"], false], sat ? "rgba(255,77,90,0.26)" : "rgba(214,40,57,0.20)",
-          ["match", ["get", "status"],
-            "review", sat ? "rgba(207,61,50,0.28)" : "rgba(207,61,50,0.22)",
-            "pending", sat ? "rgba(217,146,18,0.28)" : "rgba(217,146,18,0.22)",
-            "active", sat ? "rgba(29,111,214,0.28)" : "rgba(29,111,214,0.22)",
-            "previous", sat ? "rgba(13,138,100,0.28)" : "rgba(13,138,100,0.22)",
-            "rgba(0,0,0,0)"]],
+      { id: "company-fill", type: "fill", source: "companyShapes", minzoom: LOT_MIN_ZOOM_LIBRE, paint: {
+        "fill-color": ["match", ["get", "status"],
+          "review", sat ? "rgba(207,61,50,0.28)" : "rgba(207,61,50,0.22)",
+          "pending", sat ? "rgba(217,146,18,0.28)" : "rgba(217,146,18,0.22)",
+          "active", sat ? "rgba(29,111,214,0.28)" : "rgba(29,111,214,0.22)",
+          "previous", sat ? "rgba(13,138,100,0.28)" : "rgba(13,138,100,0.22)",
+          "rgba(0,0,0,0)"],
       } },
-      { id: "parcel-line", type: "line", source: "parcels", minzoom: 14.2, paint: {
-        "line-color": ["case",
-          ["boolean", ["feature-state", "selected"], false], mapLotStroke(st, "selected"),
-          ["boolean", ["feature-state", "hover"], false], mapLotStroke(st, "hover"),
-          lot],
-        "line-width": ["case",
-          ["boolean", ["feature-state", "selected"], false], 2.8,
-          ["boolean", ["feature-state", "hover"], false], 2.2,
-          ["==", ["get", "status"], "none"], sat ? 1.25 : 1.15,
-          1.55],
-      } },
+      { id: "parcel-line", type: "line", source: "parcels", "source-layer": "parcels", minzoom: LOT_MIN_ZOOM_LIBRE,
+        filter: ["in", ["get", "county"], ["literal", [...st.counties]]],
+        paint: {
+          "line-color": ["case",
+            ["boolean", ["feature-state", "selected"], false], mapLotStroke(st, "selected"),
+            ["boolean", ["feature-state", "hover"], false], mapLotStroke(st, "hover"),
+            lot],
+          "line-width": ["interpolate", ["linear"], ["zoom"],
+            13, ["case",
+              ["boolean", ["feature-state", "selected"], false], 2.4,
+              ["boolean", ["feature-state", "hover"], false], 1.9,
+              sat ? 0.85 : 0.75],
+            15, ["case",
+              ["boolean", ["feature-state", "selected"], false], 2.8,
+              ["boolean", ["feature-state", "hover"], false], 2.2,
+              sat ? 1.25 : 1.15]],
+        } },
       { id: "selected-fill", type: "fill", source: "selectedShape", paint: { "fill-color": sat ? "rgba(255,59,74,0.30)" : "rgba(200,16,46,0.24)" } },
       { id: "selected-line", type: "line", source: "selectedShape", paint: { "line-color": mapLotStroke(st, "selected"), "line-width": 2.8 } },
       { id: "bg-dots", type: "circle", source: "background", paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2.6, 13, 3.2, 16, 3.8],
-        "circle-color": sat ? "#e8f2f3" : "#9aaab0",
-        "circle-opacity": 0.95,
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 1.3, 12, 1.8, 13.0, 2.0],
+        "circle-color": sat ? "rgba(232, 242, 243, 0.85)" : "rgba(92, 114, 122, 0.78)",
+        "circle-opacity": 0.9,
       } },
       { id: "radius-fill", type: "fill", source: "radius", paint: { "fill-color": "rgba(234,170,0,0.12)" } },
       { id: "radius-line", type: "line", source: "radius", paint: { "line-color": "rgba(234,170,0,0.85)", "line-width": sat ? 2 : 1.6, "line-dasharray": [2, 1.6] } },
@@ -2672,11 +2747,30 @@ function mapLibreStyle(st) {
         "circle-stroke-color": sat ? "#122124" : "#0B0C0E",
         "circle-stroke-width": 1.5,
       } },
-      { id: "public-pts", type: "circle", source: "publicPts", minzoom: 12.2, paint: {
-        "circle-radius": ["case", ["boolean", ["feature-state", "hover"], false], 5.5, 3.4],
-        "circle-color": ["case", ["boolean", ["feature-state", "hover"], false], "#EAAA00", sat ? "#dce7e8" : "#7e939a"],
-        "circle-stroke-color": "#0B0C0E",
-        "circle-stroke-width": 1.2,
+      { id: "centroid-pts", type: "circle", source: "parcels", "source-layer": "centroids",
+        minzoom: LOT_MIN_ZOOM_LIBRE,
+        filter: ["in", ["get", "county"], ["literal", [...st.counties]]],
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"],
+            13.0, ["case", ["boolean", ["feature-state", "hover"], false], 4.2, 1.5],
+            15,   ["case", ["boolean", ["feature-state", "hover"], false], 4.8, 2.2],
+            17,   ["case", ["boolean", ["feature-state", "hover"], false], 5.5, 2.9]],
+          "circle-color": ["case",
+            ["boolean", ["feature-state", "selected"], false], "#C8102E",
+            ["boolean", ["feature-state", "hover"], false], "#EAAA00",
+            sat ? "rgba(235, 245, 248, 0.90)" : "rgba(68, 88, 96, 0.82)"],
+          "circle-stroke-color": ["case",
+            ["boolean", ["feature-state", "selected"], false], "#EAAA00",
+            ["boolean", ["feature-state", "hover"], false], "#0B0C0E",
+            sat ? "rgba(18, 28, 32, 0.65)" : "rgba(255, 255, 255, 0.82)"],
+          "circle-stroke-width": ["case",
+            ["boolean", ["feature-state", "selected"], false], 1.8,
+            ["boolean", ["feature-state", "hover"], false], 1.2,
+            0.65],
+        } },
+      { id: "public-pts", type: "circle", source: "publicPts", layout: { visibility: "none" }, paint: {
+        "circle-radius": 2.4,
+        "circle-color": sat ? "#dce7e8" : "#7e939a",
       } },
       { id: "company-pts", type: "circle", source: "company", paint: {
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 5.6, 12, 6.4, 14, 7.4, 16, 8.5],
@@ -2697,7 +2791,7 @@ function mapLibreSetVis(map, id, on) {
 
 function mapLibreApplyBasemap(st) {
   const map = st.map;
-  if (!map || !map.isStyleLoaded()) return;
+  if (!map || !st._glLoaded) return;
   const plain = st.basemap === "plain";
   const sat = st.basemap === "satellite";
   map.setPaintProperty("background", "background-color", sat ? "#1c2e33" : "#121417");
@@ -2714,12 +2808,22 @@ function mapLibreApplyBasemap(st) {
       lot]);
   }
   if (map.getLayer("selected-line")) map.setPaintProperty("selected-line", "line-color", mapLotStroke(st, "selected"));
-  if (map.getLayer("bg-dots")) map.setPaintProperty("bg-dots", "circle-color", sat ? "#dce7e8" : "#7e939a");
+  if (map.getLayer("bg-dots")) map.setPaintProperty("bg-dots", "circle-color", sat ? "rgba(232, 242, 243, 0.85)" : "rgba(92, 114, 122, 0.78)");
+  if (map.getLayer("centroid-pts")) {
+    map.setPaintProperty("centroid-pts", "circle-color", ["case",
+      ["boolean", ["feature-state", "selected"], false], "#C8102E",
+      ["boolean", ["feature-state", "hover"], false], "#EAAA00",
+      sat ? "rgba(235, 245, 248, 0.90)" : "rgba(68, 88, 96, 0.82)"]);
+    map.setPaintProperty("centroid-pts", "circle-stroke-color", ["case",
+      ["boolean", ["feature-state", "selected"], false], "#EAAA00",
+      ["boolean", ["feature-state", "hover"], false], "#0B0C0E",
+      sat ? "rgba(18, 28, 32, 0.65)" : "rgba(255, 255, 255, 0.82)"]);
+  }
 }
 
 function mapLibreApplyOverlays(st) {
   const map = st.map;
-  if (!map || !map.isStyleLoaded()) return;
+  if (!map || !st._glLoaded) return;
   for (const layer of ["flood", "wetlands", "contours", "easements"]) {
     const on = st.overlays.has(layer) && !demo;
     const gisEntry = LOCAL_GIS_LAYERS.has(layer) ? st.gisLayers.get(layer) : null;
@@ -2747,33 +2851,27 @@ function mapLibreGraticule(st) {
   return { type: "FeatureCollection", features };
 }
 
-function mapLibreParcelFC(st) {
-  const polys = mapVisiblePolygons(st);
+function mapLibreParcelFC(st, polys = mapVisiblePolygons(st)) {
   const statusByPan = new Map();
   for (const p of st.company) statusByPan.set(parcelKey(p), p.status);
+  const bounds = mapViewBounds(st);
+  const padLon = Math.max(0.002, (bounds.maxLon - bounds.minLon) * 0.2);
+  const padLat = Math.max(0.002, (bounds.maxLat - bounds.minLat) * 0.2);
+  const minLon = bounds.minLon - padLon, maxLon = bounds.maxLon + padLon;
+  const minLat = bounds.minLat - padLat, maxLat = bounds.maxLat + padLat;
   const features = [];
   for (const poly of polys) {
-    const geom = mapRingsToGeometry(poly.g || poly._rings);
-    if (!geom) {
-      if (poly._g) {
-        const rings = poly._g.map(arr => {
-          const ring = [];
-          for (let i = 0; i < arr.length; i += 2) ring.push([arr[i] * 360 - 180, mapNormYToLat(arr[i + 1])]);
-          return ring;
-        });
-        const rebuilt = mapRingsToGeometry(rings);
-        if (!rebuilt) continue;
-        const status = statusByPan.get(shapeKey(poly)) || "none";
-        if (st.category && status === "none") continue;
-        if (st.status && status !== st.status) continue;
-        features.push({ type: "Feature", id: shapeKey(poly), geometry: rebuilt, properties: { key: shapeKey(poly), id: poly.id, county: poly.county, status } });
-      }
-      continue;
-    }
-    const status = statusByPan.get(shapeKey(poly)) || "none";
+    if (!poly._gl) mapPrepParcelGl([poly]);
+    const base = poly._gl;
+    if (!base) continue;
+    const bb = poly._bbox;
+    if (bb && (bb[1] < minLon || bb[0] > maxLon || bb[3] < minLat || bb[2] > maxLat)) continue;
+    const status = statusByPan.get(base.id) || "none";
     if (st.category && status === "none") continue;
     if (st.status && status !== st.status) continue;
-    features.push({ type: "Feature", id: shapeKey(poly), geometry: geom, properties: { key: shapeKey(poly), id: poly.id, county: poly.county, status } });
+    features.push(status === "none"
+      ? base
+      : { type: "Feature", id: base.id, geometry: base.geometry, properties: { key: base.id, id: poly.id, county: poly.county, status } });
   }
   return { type: "FeatureCollection", features };
 }
@@ -2794,17 +2892,26 @@ function mapLibreGisFC(st, layer) {
 
 function mapLibreBgFC(st) {
   const bounds = mapViewBounds(st);
+  const minMx = (bounds.minLon + 180) / 360;
+  const maxMx = (bounds.maxLon + 180) / 360;
+  const minMy = latToNormY(bounds.maxLat);
+  const maxMy = latToNormY(bounds.minLat);
+  let totalPts = 0;
+  for (const slug of st.counties) {
+    const bg = st.countyBg.get(slug);
+    if (bg?.length) totalPts += bg.length >> 1;
+  }
+  const baseStride = st.zoom < 9 ? 10 : st.zoom < 11 ? 5 : st.zoom < 13 ? 2 : 1;
+  const stride = Math.max(baseStride, Math.ceil(totalPts / 25000));
   const features = [];
-  const stride = st.zoom < 9 ? 10 : st.zoom < 11 ? 5 : st.zoom < 13 ? 2 : 1;
   for (const slug of st.counties) {
     const bg = st.countyBg.get(slug);
     if (!bg || !bg.length) continue;
     for (let i = 0, n = 0; i < bg.length; i += 2, n++) {
       if (n % stride) continue;
-      const lon = bg[i] * 360 - 180;
-      const lat = mapNormYToLat(bg[i + 1]);
-      if (lat < bounds.minLat || lat > bounds.maxLat || lon < bounds.minLon || lon > bounds.maxLon) continue;
-      features.push({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: {} });
+      const mx = bg[i], my = bg[i + 1];
+      if (mx < minMx || mx > maxMx || my < minMy || my > maxMy) continue;
+      features.push({ type: "Feature", geometry: { type: "Point", coordinates: [mx * 360 - 180, mapNormYToLat(my)] }, properties: {} });
     }
   }
   return { type: "FeatureCollection", features };
@@ -2828,12 +2935,28 @@ function mapLibrePointFC(list) {
   };
 }
 
-function mapLibreSetData(st, source, data, keyName, key) {
+function mapLibreSetData(st, source, dataOrFn, keyName, key) {
   if (st[keyName] === key) return;
   const src = st.map.getSource(source);
   if (!src) return;
+  const data = typeof dataOrFn === "function" ? dataOrFn() : dataOrFn;
   src.setData(data);
   st[keyName] = key;
+}
+
+function mapLibreScheduleParcelSync(st) {
+  if (!st?.map) return;
+  if ((st.parcelInflight || 0) <= 1) {
+    clearTimeout(st.glParcelTimer);
+    st.glParcelTimer = 0;
+    mapLibreScheduleSync(st);
+    return;
+  }
+  if (st.glParcelTimer) return;
+  st.glParcelTimer = setTimeout(() => {
+    st.glParcelTimer = 0;
+    mapLibreSync(st);
+  }, 110);
 }
 
 function mapLibreScheduleSync(st) {
@@ -2845,81 +2968,129 @@ function mapLibreScheduleSync(st) {
   }, 16);
 }
 
+function mapLibreCompanyShapesFC(st) {
+  const map = st?.map;
+  if (!map || !st._glLoaded || !st.showLots || st.zoom < LOT_MIN_ZOOM_LIBRE || !st.company.length) {
+    return mapEmptyFC();
+  }
+  const statusByKey = new Map();
+  for (const p of st.company) {
+    if (p.status && p.status !== "none") {
+      if (st.status && p.status !== st.status) continue;
+      statusByKey.set(parcelKey(p), p.status);
+    }
+  }
+  if (!statusByKey.size) return mapEmptyFC();
+  const keys = [...statusByKey.keys()];
+  let hits = [];
+  try {
+    hits = map.querySourceFeatures("parcels", {
+      sourceLayer: "parcels",
+      filter: ["in", ["get", "key"], ["literal", keys]],
+    });
+  } catch {
+    return mapEmptyFC();
+  }
+  const features = [];
+  for (const f of hits) {
+    const k = f.properties?.key;
+    const status = statusByKey.get(k);
+    if (!status || !f.geometry) continue;
+    features.push({
+      type: "Feature",
+      id: k,
+      geometry: f.geometry,
+      properties: { key: k, id: f.properties.id, county: f.properties.county, status },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
 function mapLibreSync(st) {
   const map = st?.map;
-  if (!map || mapState !== st) return;
-  if (!map.isStyleLoaded()) {
-    map.once("load", () => mapLibreSync(st));
-    return;
-  }
+  if (!map || mapState !== st || !st._glLoaded) return;
   mapReadCamera(st);
   mapLibreRefreshRasterSources(st);
   mapLibreApplyBasemap(st);
   mapLibreApplyOverlays(st);
   if (st.basemap === "plain") {
-    mapLibreSetData(st, "graticule", mapLibreGraticule(st), "_glGratKey", `${st.zoom.toFixed(2)}|${st.centerLat.toFixed(4)}|${st.centerLon.toFixed(4)}`);
+    mapLibreSetData(st, "graticule", () => mapLibreGraticule(st), "_glGratKey", `${st.zoom.toFixed(2)}|${st.centerLat.toFixed(4)}|${st.centerLon.toFixed(4)}`);
   }
-  const parcelKeyNow = `${st.showLots}|${st.zoom >= 14.2}|${offlineFlag(st)}|${st.parcelVersion || 0}|${st.status}|${st.category}|${[...st.counties].join(",")}|${st.company.length}`;
-  let parcelCount = 0;
-  if (st.showLots && st.zoom >= 14.2) {
-    const fc = mapLibreParcelFC(st);
-    parcelCount = fc.features.length;
-    mapLibreSetData(st, "parcels", fc, "_glParcelKey", parcelKeyNow + "|" + parcelCount);
-    mapLibreSetVis(map, "parcel-fill", true);
-    mapLibreSetVis(map, "parcel-line", true);
+  const showParcels = st.showLots && st.zoom >= lotMinZoom(st);
+  const showCentroids = st.zoom >= lotMinZoom(st) && (!st.category && (!st.status || st.status === "none"));
+  const countiesKey = [...st.counties].join(",");
+  if (st._glCountyFilterKey !== countiesKey) {
+    const countyFilter = ["in", ["get", "county"], ["literal", [...st.counties]]];
+    if (map.getLayer("parcel-line")) map.setFilter("parcel-line", countyFilter);
+    if (map.getLayer("centroid-pts")) map.setFilter("centroid-pts", countyFilter);
+    st._glCountyFilterKey = countiesKey;
+  }
+  if (map.getLayer("parcel-line")) mapLibreSetVis(map, "parcel-line", showParcels);
+  if (map.getLayer("centroid-pts")) mapLibreSetVis(map, "centroid-pts", showCentroids);
+  if (map.getLayer("company-fill")) mapLibreSetVis(map, "company-fill", showParcels);
+  if (showParcels) {
+    const coKey = `${st.viewportReq}|${st.company.length}|${st.status}|${st.category}|${countiesKey}|${st._glMvtTick || 0}`;
+    mapLibreSetData(st, "companyShapes", () => mapLibreCompanyShapesFC(st), "_glCoShapeKey", coKey);
   } else {
-    mapLibreSetData(st, "parcels", mapEmptyFC(), "_glParcelKey", "off");
-    mapLibreSetVis(map, "parcel-fill", false);
-    mapLibreSetVis(map, "parcel-line", false);
+    mapLibreSetData(st, "companyShapes", mapEmptyFC, "_glCoShapeKey", "off");
   }
   const sel = st.selectedShape;
-  const selGeom = sel ? mapRingsToGeometry(sel.g || (sel._g ? sel._g.map(arr => {
-    const ring = [];
-    for (let i = 0; i < arr.length; i += 2) ring.push([arr[i] * 360 - 180, mapNormYToLat(arr[i + 1])]);
-    return ring;
-  }) : null)) : null;
-  const selFeatures = [];
-  if (selGeom) selFeatures.push({ type: "Feature", geometry: selGeom, properties: {} });
-  if (st.selected?.status === "none") {
-    selFeatures.push({ type: "Feature", geometry: { type: "Point", coordinates: [st.selected.parcel.lon, st.selected.parcel.lat] }, properties: { pin: 1 } });
-  }
-  mapLibreSetData(st, "selectedShape", { type: "FeatureCollection", features: selFeatures }, "_glSelKey",
-    `${parcelKey(st.selected?.parcel) || ""}|${sel ? "1" : "0"}|${st.selected?.status || ""}`);
+  const selKey = `${parcelKey(st.selected?.parcel) || ""}|${sel ? "1" : "0"}|${st.selected?.status || ""}`;
+  mapLibreSetData(st, "selectedShape", () => {
+    const selGeom = sel ? mapRingsToGeometry(sel.g || (sel._g ? sel._g.map(arr => {
+      const ring = [];
+      for (let i = 0; i < arr.length; i += 2) ring.push([arr[i] * 360 - 180, mapNormYToLat(arr[i + 1])]);
+      return ring;
+    }) : null)) : null;
+    const selFeatures = [];
+    if (selGeom) selFeatures.push({ type: "Feature", geometry: selGeom, properties: {} });
+    if (st.selected?.status === "none") {
+      selFeatures.push({ type: "Feature", geometry: { type: "Point", coordinates: [st.selected.parcel.lon, st.selected.parcel.lat] }, properties: { pin: 1 } });
+    }
+    return { type: "FeatureCollection", features: selFeatures };
+  }, "_glSelKey", selKey);
 
-  const showBg = !st.category && (!st.status || st.status === "none") && !(st.showLots && parcelCount);
+  const showBg = !st.category && (!st.status || st.status === "none") && !showCentroids;
   mapLibreSetVis(map, "bg-dots", showBg);
   if (showBg) {
-    mapLibreSetData(st, "background", mapLibreBgFC(st), "_glBgKey",
-      `${st.bgVersion || 0}|${st.zoom.toFixed(1)}|${st.centerLat.toFixed(3)}|${st.centerLon.toFixed(3)}|${[...st.counties].join(",")}|${st.basemap}`);
+    mapLibreSetData(st, "background", () => mapLibreBgFC(st), "_glBgKey",
+      `${st.bgVersion || 0}|${st.zoom.toFixed(1)}|${st.centerLat.toFixed(2)}|${st.centerLon.toFixed(2)}|${[...st.counties].join(",")}`);
   }
 
-  mapLibreSetData(st, "company", mapLibrePointFC(st.company), "_glCoKey", `${st.viewportReq}|${st.company.length}|${st.status}|${st.category}`);
-  mapLibreSetData(st, "publicPts", mapLibrePointFC(st.publicPoints), "_glPubKey", `${st.viewportReq}|${st.publicPoints.length}|${st.zoom >= 12.2}`);
+  mapLibreSetData(st, "company", () => mapLibrePointFC(st.company), "_glCoKey", `${st.viewportReq}|${st.company.length}|${st.status}|${st.category}`);
+  mapLibreSetData(st, "publicPts", mapEmptyFC, "_glPubKey", "mvt");
 
   if (st.selected) {
     const p = st.selected.parcel;
-    mapLibreSetData(st, "radius", { type: "FeatureCollection", features: [{ type: "Feature", geometry: mapCirclePolygon(p.lon, p.lat, st.radiusFt), properties: {} }] },
+    mapLibreSetData(st, "radius", () => ({ type: "FeatureCollection", features: [{ type: "Feature", geometry: mapCirclePolygon(p.lon, p.lat, st.radiusFt), properties: {} }] }),
       "_glRadKey", `${parcelKey(p)}|${st.radiusFt}`);
     const neigh = st.selected.neighbors || [];
-    const lines = [];
-    const pts = [];
-    for (const n of neigh) {
-      if (n.status === "none" && !st.workOnly && !st.neighborCategory) continue;
-      lines.push({ type: "Feature", geometry: { type: "LineString", coordinates: [[p.lon, p.lat], [n.lon, n.lat]] }, properties: {} });
-      pts.push({ type: "Feature", geometry: { type: "Point", coordinates: [n.lon, n.lat] }, properties: { status: n.status || "none" } });
-    }
-    mapLibreSetData(st, "neighbors", { type: "FeatureCollection", features: lines }, "_glNbKey", `${parcelKey(p)}|${neigh.length}|${st.workOnly}|${st.neighborCategory}`);
-    mapLibreSetData(st, "neighborPts", { type: "FeatureCollection", features: pts }, "_glNpKey", `${parcelKey(p)}|${pts.length}`);
+    mapLibreSetData(st, "neighbors", () => {
+      const lines = [];
+      for (const n of neigh) {
+        if (n.status === "none" && !st.workOnly && !st.neighborCategory) continue;
+        lines.push({ type: "Feature", geometry: { type: "LineString", coordinates: [[p.lon, p.lat], [n.lon, n.lat]] }, properties: {} });
+      }
+      return { type: "FeatureCollection", features: lines };
+    }, "_glNbKey", `${parcelKey(p)}|${neigh.length}|${st.workOnly}|${st.neighborCategory}`);
+    mapLibreSetData(st, "neighborPts", () => {
+      const pts = [];
+      for (const n of neigh) {
+        if (n.status === "none" && !st.workOnly && !st.neighborCategory) continue;
+        pts.push({ type: "Feature", geometry: { type: "Point", coordinates: [n.lon, n.lat] }, properties: { status: n.status || "none" } });
+      }
+      return { type: "FeatureCollection", features: pts };
+    }, "_glNpKey", `${parcelKey(p)}|${neigh.length}|${st.workOnly}|${st.neighborCategory}`);
   } else {
-    mapLibreSetData(st, "radius", mapEmptyFC(), "_glRadKey", "");
-    mapLibreSetData(st, "neighbors", mapEmptyFC(), "_glNbKey", "");
-    mapLibreSetData(st, "neighborPts", mapEmptyFC(), "_glNpKey", "");
+    mapLibreSetData(st, "radius", mapEmptyFC, "_glRadKey", "");
+    mapLibreSetData(st, "neighbors", mapEmptyFC, "_glNbKey", "");
+    mapLibreSetData(st, "neighborPts", mapEmptyFC, "_glNpKey", "");
   }
 
   for (const layer of LOCAL_GIS_LAYERS) {
     const src = layer === "flood" ? "gisFlood" : layer === "wetlands" ? "gisWetlands" : "gisEasements";
     const entry = st.gisLayers.get(layer);
-    mapLibreSetData(st, src, st.overlays.has(layer) ? mapLibreGisFC(st, layer) : mapEmptyFC(),
+    mapLibreSetData(st, src, () => st.overlays.has(layer) ? mapLibreGisFC(st, layer) : mapEmptyFC(),
       "_glGis_" + layer, `${st.overlays.has(layer)}|${entry?.key || ""}|${st.basemap}|${entry?.items?.length || 0}`);
   }
 
@@ -2930,25 +3101,27 @@ function mapLibreSync(st) {
 
 function mapLibreApplyFeatureState(st) {
   const map = st.map;
-  if (!map?.isStyleLoaded()) return;
+  if (!map || !st._glLoaded) return;
   const hoverKey = st.hovered ? parcelKey(st.hovered) : "";
   const selKey = st.selected ? parcelKey(st.selected.parcel) : "";
   if (st._glHoverKey && st._glHoverKey !== hoverKey) {
-    try { map.setFeatureState({ source: "parcels", id: st._glHoverKey }, { hover: false }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "parcels", id: st._glHoverKey }, { hover: false }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "centroids", id: st._glHoverKey }, { hover: false }); } catch { /* ignore */ }
     try { map.setFeatureState({ source: "company", id: st._glHoverKey }, { hover: false }); } catch { /* ignore */ }
-    try { map.setFeatureState({ source: "publicPts", id: st._glHoverKey }, { hover: false }); } catch { /* ignore */ }
   }
   if (st._glSelKeyState && st._glSelKeyState !== selKey) {
-    try { map.setFeatureState({ source: "parcels", id: st._glSelKeyState }, { selected: false }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "parcels", id: st._glSelKeyState }, { selected: false }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "centroids", id: st._glSelKeyState }, { selected: false }); } catch { /* ignore */ }
     try { map.setFeatureState({ source: "company", id: st._glSelKeyState }, { selected: false }); } catch { /* ignore */ }
   }
   if (hoverKey) {
-    try { map.setFeatureState({ source: "parcels", id: hoverKey }, { hover: true }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "parcels", id: hoverKey }, { hover: true }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "centroids", id: hoverKey }, { hover: true }); } catch { /* ignore */ }
     try { map.setFeatureState({ source: "company", id: hoverKey }, { hover: true }); } catch { /* ignore */ }
-    try { map.setFeatureState({ source: "publicPts", id: hoverKey }, { hover: true }); } catch { /* ignore */ }
   }
   if (selKey) {
-    try { map.setFeatureState({ source: "parcels", id: selKey }, { selected: true }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "parcels", id: selKey }, { selected: true }); } catch { /* ignore */ }
+    try { map.setFeatureState({ source: "parcels", sourceLayer: "centroids", id: selKey }, { selected: true }); } catch { /* ignore */ }
     try { map.setFeatureState({ source: "company", id: selKey }, { selected: true }); } catch { /* ignore */ }
   }
   st._glHoverKey = hoverKey;
@@ -2995,26 +3168,50 @@ function mapLibreBind(st) {
     mapScheduleViewport(st);
     mapLibreScheduleSync(st);
   });
+  map.on("sourcedata", ev => {
+    if (ev.sourceId !== "parcels" || !ev.isSourceLoaded) return;
+    if (!st.company.length || !st.showLots || st.zoom < LOT_MIN_ZOOM_LIBRE) return;
+    if (st.glParcelTimer) return;
+    st.glParcelTimer = setTimeout(() => {
+      st.glParcelTimer = 0;
+      st._glMvtTick = (st._glMvtTick || 0) + 1;
+      mapLibreScheduleSync(st);
+    }, 120);
+  });
+  let hoverRaf = 0;
+  let lastMove = null;
   map.on("mousemove", e => {
-    const layers = ["company-pts", "public-pts", "parcel-fill"].filter(id => map.getLayer(id));
-    const hits = layers.length ? map.queryRenderedFeatures(e.point, { layers }) : [];
-    const feat = hits.find(f => f.layer.id === "company-pts") || hits.find(f => f.layer.id === "public-pts") || hits.find(f => f.layer.id === "parcel-fill");
-    let point = null;
-    if (feat?.layer.id === "parcel-fill") {
-      point = st.company.find(p => parcelKey(p) === feat.properties.key)
-        || st.publicPoints.find(p => parcelKey(p) === feat.properties.key)
-        || { parcel_id: feat.properties.id, county_slug: feat.properties.county, status: feat.properties.status || "none", lon: e.lngLat.lng, lat: e.lngLat.lat };
-    } else if (feat) {
-      point = mapLibreFeaturePoint(feat);
-    }
-    if (parcelKey(point) !== parcelKey(st.hovered) && (point || st.hovered)) {
-      st.hovered = point;
-      canvas.style.cursor = point || hits.length ? "pointer" : "";
-      mapLibreApplyFeatureState(st);
-    }
-    mapShowTooltip(st, point, e.point.x, e.point.y);
+    if (map.isMoving?.()) return;
+    lastMove = e;
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      const ev = lastMove;
+      if (!ev || mapState !== st) return;
+      const layers = ["company-pts", "centroid-pts", "company-fill", "parcel-line"].filter(id => map.getLayer(id));
+      const hits = layers.length ? map.queryRenderedFeatures(ev.point, { layers }) : [];
+      const feat = hits.find(f => f.layer.id === "company-pts")
+        || hits.find(f => f.layer.id === "centroid-pts")
+        || hits.find(f => f.layer.id === "company-fill")
+        || hits.find(f => f.layer.id === "parcel-line");
+      let point = null;
+      if (feat?.layer.id === "centroid-pts" || feat?.layer.id === "company-fill" || feat?.layer.id === "parcel-line") {
+        point = st.company.find(p => parcelKey(p) === feat.properties.key)
+          || { parcel_id: feat.properties.id, county_slug: feat.properties.county, status: feat.properties.status || "none", lon: ev.lngLat.lng, lat: ev.lngLat.lat };
+      } else if (feat) {
+        point = mapLibreFeaturePoint(feat);
+      }
+      if (parcelKey(point) !== parcelKey(st.hovered) && (point || st.hovered)) {
+        st.hovered = point;
+        canvas.style.cursor = point || hits.length ? "pointer" : "";
+        mapLibreApplyFeatureState(st);
+      }
+      mapShowTooltip(st, point, ev.point.x, ev.point.y);
+    });
   });
   map.on("mouseleave", () => {
+    if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
+    lastMove = null;
     st.hovered = null;
     mapShowTooltip(st, null);
     mapLibreApplyFeatureState(st);
@@ -3022,15 +3219,15 @@ function mapLibreBind(st) {
   map.on("click", e => {
     const company = map.getLayer("company-pts") ? map.queryRenderedFeatures(e.point, { layers: ["company-pts"] })[0] : null;
     if (company) return mapSelectAccount(st, company.properties.parcel_id, false, company.properties.county_slug || "");
-    const pub = map.getLayer("public-pts") ? map.queryRenderedFeatures(e.point, { layers: ["public-pts"] })[0] : null;
-    if (pub) return mapSelectAccount(st, pub.properties.parcel_id, false, pub.properties.county_slug || "");
-    const parcel = map.getLayer("parcel-fill") ? map.queryRenderedFeatures(e.point, { layers: ["parcel-fill", "parcel-line"] })[0] : null;
-    if (parcel) return mapSelectAccount(st, parcel.properties.id, false, parcel.properties.county);
+    const centroid = map.getLayer("centroid-pts") ? map.queryRenderedFeatures(e.point, { layers: ["centroid-pts"] })[0] : null;
+    if (centroid) return mapSelectAccount(st, centroid.properties.id, false, centroid.properties.county);
+    const coFill = map.getLayer("company-fill") ? map.queryRenderedFeatures(e.point, { layers: ["company-fill"] })[0] : null;
+    if (coFill) return mapSelectAccount(st, coFill.properties.id, false, coFill.properties.county);
     mapClickAtCoord(st, e.lngLat.lng, e.lngLat.lat);
   });
   map.on("error", ev => {
     const msg = String(ev?.error?.message || ev?.error || "");
-    if (msg) st.failedTiles.set("gl/" + Date.now(), Date.now());
+    if (msg) st.failedTiles.set("gl/" + (ev?.sourceId || "map"), Date.now());
   });
 }
 
@@ -3060,12 +3257,17 @@ async function mapClickAtCoord(st, lon, lat) {
 function mapLibreInit(st) {
   if (!window.maplibregl?.Map) throw new Error("MapLibre unavailable");
   window.maplibregl.setWorkerUrl?.(MAPLIBRE_WORKER);
+  const floor = mapLibreMinZoomForBounds(st);
+  st.minZoom = floor;
+  st._glLoaded = false;
+  st._glRasterOffline = mapRasterOffline(st);
+  const initZoom = Math.max(floor, Math.min(st.maxZoom, st.zoom - 1));
   const map = new maplibregl.Map({
     container: st.canvas,
     style: mapLibreStyle(st),
     center: [st.centerLon, st.centerLat],
-    zoom: st.zoom,
-    minZoom: st.minZoom,
+    zoom: initZoom,
+    minZoom: floor,
     maxZoom: st.maxZoom,
     maxBounds: MAPLIBRE_BOUNDS,
     attributionControl: false,
@@ -3079,6 +3281,7 @@ function mapLibreInit(st) {
   mapLibreBind(st);
   map.on("load", () => {
     if (mapState !== st) return;
+    st._glLoaded = true;
     mapLibreApplyMinZoom(st);
     mapLibreApplyBasemap(st);
     mapLibreSync(st);

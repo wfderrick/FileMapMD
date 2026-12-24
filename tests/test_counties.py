@@ -16,8 +16,8 @@ import parcel_map
 EXPECTED = {
     "allegany": ("01", "ALLE", "001", "AL"),
     "anne-arundel": ("02", "ANNE", "003", "AA"),
-    "baltimore-county": ("03", "BACO", "005", "BA"),
-    "baltimore-city": ("04", "BACI", "510", "BC"),
+    "baltimore-county": ("04", "BACO", "005", "BA"),
+    "baltimore-city": ("03", "BACI", "510", "BC"),
     "calvert": ("05", "CALV", "009", "CA"),
     "caroline": ("06", "CARO", "011", "CO"),
     "carroll": ("07", "CARR", "013", "CR"),
@@ -86,8 +86,8 @@ class MarylandJurisdictionTests(TestCase):
     def test_property_matching_and_account_normalization_for_every_county(self):
         samples = {
             "allegany": ("Allegany", "01-12-345678", "12-345678"),
-            "baltimore-city": ("Baltimore City", "04-15-000123", "15-000123"),
-            "baltimore-county": ("Baltimore County", "03-08-112233", "08-112233"),
+            "baltimore-city": ("Baltimore City", "03-15-000123", "15-000123"),
+            "baltimore-county": ("Baltimore County", "04-08-112233", "08-112233"),
             "montgomery": ("Montgomery", "1603123456", "03-123456"),
             "queen-annes": ("Queen Anne's", "18-04-998877", "04-998877"),
             "worcester": ("Worcester County", "24-01-445566", "01-445566"),
@@ -98,6 +98,15 @@ class MarylandJurisdictionTests(TestCase):
         self.assertEqual(md.county_slug_for_property({"state": "MD", "county": "Baltimore"}), "baltimore-county")
         self.assertEqual(md.normalize_county_account("calvert", "05-01-000012"), "01-000012")
         self.assertEqual(md.normalize_county_account("charles", "0906351583"), "06-351583")
+        # Baltimore City alphanumeric block/lot suffixes and spaces must match SDAT formatting.
+        self.assertEqual(md.normalize_county_account("baltimore-city", "0302051780 063"), "02-051780063")
+        self.assertEqual(md.normalize_county_account("baltimore-city", "0309013903B009"), "09-013903B009")
+        self.assertEqual(md.normalize_county_account("baltimore-city", "0311100549 030A"), "11-100549030A")
+        self.assertEqual(md.normalize_county_account("baltimore-city", "0322020688A011A"), "22-020688A011A")
+        self.assertEqual(md.format_county_account("03", "11", "100549 030A"), "11-100549030A")
+        self.assertEqual(md.normalize_county_account("baltimore-county", "0407019466HAR"), "07-019466HAR")
+        for noise in ("WATER", "ROW", "NO ID", "NOT LOCATED", "C001612"):
+            self.assertEqual(md.normalize_county_account("baltimore-city", noise), "")
         self.assertEqual(md.normalize_county_account("anne-arundel", "020316190236487"), "03-16190236487")
         self.assertEqual(md.normalize_county_account("prince-georges", "17-03-0192062"), "03-0192062")
 

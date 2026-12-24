@@ -414,5 +414,12 @@ class MapHttpTests(unittest.TestCase):
         tx, ty = parcel_map._latlon_to_tile(38.545, -76.592, 15)
         _, raw_poly = self.get(f"/demo/api/map/parcels/15/{tx}/{ty}")
         self.assertGreater(len(json.loads(raw_poly)), 0)
+        # Binary MVT vector tile endpoint serves valid protobuf for z=13..15 and rejects invalid coords.
+        mvt_headers, raw_mvt = self.get(f"/demo/api/map/parcels/15/{tx}/{ty}.pbf")
+        self.assertEqual(mvt_headers["Content-Type"], "application/x-protobuf")
+        self.assertGreater(len(raw_mvt), 20)
+        self.assertEqual(raw_mvt[0], 0x1A)  # Field 3 (layer), wire type 2
+        self.get(f"/demo/api/map/parcels/12/100/100.pbf", status=404)
+        self.get(f"/api/map/parcels/15/100/100.pbf", status=403)
         _, raw_cache = self.get("/api/map/cache")
         self.assertIn("limit_mb", json.loads(raw_cache))

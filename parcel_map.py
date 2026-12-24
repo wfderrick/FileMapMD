@@ -23,6 +23,7 @@ import uuid
 from filemap_env import setting
 from library import AppError, CATEGORIES, clean, positive, tune_sqlite
 import maryland
+import mvt_encoder
 
 EARTH_RADIUS_FT = 20_902_231.0
 FEET_PER_DEG_LAT = math.pi * EARTH_RADIUS_FT / 180.0
@@ -33,6 +34,8 @@ MAX_NEIGHBORS = 100
 MAX_TILE_BYTES = 2 * 1024 * 1024
 MAX_PARCEL_BYTES = 4 * 1024 * 1024
 PARCEL_TILE_ZOOM = 15
+PARCEL_MVT_ZOOMS = (13, 14, 15)
+PARCEL_MVT_LIMITS = {13: 25000, 14: 12000, 15: 6000}
 OVERLAY_META_GRID = 4
 OVERLAY_META_PX = 256 * OVERLAY_META_GRID
 MAX_OVERLAY_META_BYTES = 4 * 1024 * 1024
@@ -41,7 +44,7 @@ DEFAULT_CACHE_MB = 250
 PARCEL_QUERY_URL = "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query"
 TILE_BOUNDS = (36.5, 41.5, -80.5, -73.5)  # Broad Maryland / Chesapeake bounding box.
 MAP_QUERY_BOUNDS = TILE_BOUNDS  # Viewport, click, and neighbor queries use the same padded window.
-CACHE_LAYERS = ("road", "satellite", "labels", "roads", "parcels", "shapes", "overlays")
+CACHE_LAYERS = ("road", "satellite", "labels", "roads", "parcels", "shapes", "overlays", "mvt")
 OVERLAY_LAYERS = {
     "flood": (
         "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/export"
@@ -982,7 +985,7 @@ def _compact_polygon_features(raw_json: bytes):
         else:
             continue
         item = {"id": pan, "county": county_slug, "g": rings}
-        if re.fullmatch(r"[0-9]{8,20}", acct):
+        if re.fullmatch(r"\d{2}[0-9A-Za-z ]{6,22}", acct):
             item["account_key"] = acct
         for out_key, src_key in (
             ("tax_map", "MAP"), ("grid", "GRID"), ("parcel_no", "PARCEL"),
@@ -1093,6 +1096,8 @@ class MapService:
         self._snapshot = None
         self._county_cache = {}
         self._metrics_cache = {}
+        self._mvt_stamp = 0.0
+        self._mvt_stamp_at = 0.0
         self._offline_file = db.data_dir / "map-offline"
         self.force_offline = setting("MAP_OFFLINE") == "1"
         self.offline = self.force_offline or self._offline_file.exists()
@@ -1515,7 +1520,7 @@ class MapService:
         except (OSError, sqlite3.Error, ValueError, TypeError, zlib.error):
             return None
 
-    def _local_polygons_for_bbox(self, min_lon, max_lon, min_lat, max_lat):
+    def _local_polygons_for_bbox(self, min_lon, max_lon, min_lat, max_lat, limit: int = 4000):
         """Read polygons from local county SQLite DBs overlapping bbox, tracking uncovered counties."""
         found_items = []
         covered_slugs = set()
@@ -1541,8 +1546,8 @@ class MapService:
                     covered_slugs.add(slug)
                     rows = conn.execute(
                         "SELECT p.account, p.geom FROM polygon_rtree r JOIN polygons p ON p.rowid=r.id "
-                        "WHERE r.max_lon>=? AND r.min_lon<=? AND r.max_lat>=? AND r.min_lat<=? LIMIT 4000",
-                        (min_lon, max_lon, min_lat, max_lat),
+                        "WHERE r.max_lon>=? AND r.min_lon<=? AND r.max_lat>=? AND r.min_lat<=? LIMIT ?",
+                        (min_lon, max_lon, min_lat, max_lat, limit),
                     )
                     for account, blob in rows:
                         rings = json.loads(zlib.decompress(blob).decode("ascii"))
@@ -1551,6 +1556,99 @@ class MapService:
                 uncovered_slugs.add(slug)
                 continue
         return found_items, covered_slugs, uncovered_slugs
+
+    def _local_polygon_db_stamp(self) -> float:
+        now = time.monotonic()
+        if now - self._mvt_stamp_at < 5.0:
+            return self._mvt_stamp
+        stamp = 0.0
+        for slug in maryland.COUNTIES:
+            try:
+                d = self._directory_for(slug)
+                if d.path.exists():
+                    mt = d.path.stat().st_mtime
+                    if mt > stamp:
+                        stamp = mt
+            except OSError:
+                continue
+        self._mvt_stamp = stamp
+        self._mvt_stamp_at = now
+        return stamp
+
+    def parcel_mvt_tile(self, z: int, x: int, y: int, *, cache_only=False) -> bytes:
+        """Return a binary MVT v2.1 vector tile of local Maryland parcel boundaries."""
+        if z not in PARCEL_MVT_ZOOMS:
+            raise AppError("Parcel vector tiles use zooms 13 through 15.", 404)
+        n = 1 << z
+        if not (0 <= x < n and 0 <= y < n):
+            raise AppError("Invalid parcel tile coordinates.", 404)
+        min_lat, max_lat, min_lon, max_lon = _tile_bounds(z, x, y)
+        b_min_lat, b_max_lat, b_min_lon, b_max_lon = TILE_BOUNDS
+        if max_lat < b_min_lat or min_lat > b_max_lat or max_lon < b_min_lon or min_lon > b_max_lon:
+            raise AppError("Parcel boundaries are limited to Maryland.", 403)
+        if self.directory.demo:
+            snap = self._get_snapshot()
+            pad = 0.002
+            items = [
+                _sample_lot_polygon(rec) for rec in snap.records
+                if min_lat - pad <= rec["lat"] <= max_lat + pad
+                and min_lon - pad <= rec["lon"] <= max_lon + pad
+            ]
+            return mvt_encoder.encode_parcels_tile(items, z, x, y)
+        cache_path = self.tile_dir / "mvt" / "v2" / str(z) / str(x) / f"{y}.pbf"
+        db_stamp = self._local_polygon_db_stamp()
+        try:
+            if cache_path.exists():
+                st = cache_path.stat()
+                if cache_only or st.st_mtime >= db_stamp:
+                    self._touch(cache_path)
+                    return cache_path.read_bytes()
+        except OSError:
+            pass
+        limit = PARCEL_MVT_LIMITS.get(z, 6000)
+        local_items, _covered, _uncovered = self._local_polygons_for_bbox(
+            min_lon, max_lon, min_lat, max_lat, limit=limit
+        )
+        data = mvt_encoder.encode_parcels_tile(local_items, z, x, y)
+        self._safe_write(cache_path, data)
+        return data
+
+    def _local_polygon_at(self, slugs, lon: float, lat: float):
+        """Return (county_slug, account) for the smallest local parcel polygon containing (lon, lat)."""
+        best = None
+        best_area = None
+        for slug in slugs:
+            info = maryland.COUNTIES.get(slug)
+            if not info:
+                continue
+            b = info["bounds"]
+            if lat < b["minLat"] or lat > b["maxLat"] or lon < b["minLon"] or lon > b["maxLon"]:
+                continue
+            d = self._directory_for(slug)
+            if not d.path.exists():
+                continue
+            try:
+                with closing(_county_connect(d.path)) as conn:
+                    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='polygon_rtree'").fetchone():
+                        continue
+                    rows = conn.execute(
+                        "SELECT p.account, p.geom, (r.max_lon - r.min_lon) * (r.max_lat - r.min_lat) AS area "
+                        "FROM polygon_rtree r JOIN polygons p ON p.rowid = r.id "
+                        "WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ? "
+                        "ORDER BY area ASC LIMIT 24",
+                        (lon, lon, lat, lat),
+                    )
+                    for account, blob, area in rows:
+                        if best_area is not None and area >= best_area:
+                            break
+                        rings = json.loads(zlib.decompress(blob).decode("ascii"))
+                        if any(_ring_contains(lon, lat, ring) for ring in rings if len(ring) >= 3):
+                            best = (slug, account)
+                            best_area = area
+                            break
+            except (OSError, sqlite3.Error, ValueError, zlib.error):
+                continue
+        return best
 
     def _local_polygon_shape(self, slug: str, pan: str):
         d = self._directory_for(slug)
@@ -1674,7 +1772,7 @@ class MapService:
         if snapshot.total:
             rec = snapshot.get(pan)
             original = rec.get("account_key", "") if rec else ""
-            if re.fullmatch(r"[0-9]{8,20}", original) and original.startswith(meta["code"]):
+            if re.fullmatch(r"\d{2}[0-9A-Za-z ]{6,22}", original) and original.startswith(meta["code"]):
                 acctid = original
         items = self.parcel_fetcher({
             "where": f"JURSCODE='{meta['jurscode']}' AND ACCTID='{acctid}'",
@@ -1994,6 +2092,26 @@ class MapService:
         qmin_lat, qmax_lat, qmin_lon, qmax_lon = MAP_QUERY_BOUNDS
         lat = _float_param(params, "lat", qmin_lat, qmax_lat)
         lon = _float_param(params, "lon", qmin_lon, qmax_lon)
+        # Prefer exact polygon containment so clicking anywhere inside a lot selects that lot.
+        if self.directory.demo:
+            for s, snap in available:
+                for rec in snap.records:
+                    if abs(rec["lat"] - lat) <= 0.002 and abs(rec["lon"] - lon) <= 0.002:
+                        poly = _sample_lot_polygon(rec)
+                        if any(_ring_contains(lon, lat, ring) for ring in poly["g"]):
+                            payload = self._detail(snap_map, s, rec, radius_ft, work_only, category, limit)
+                            payload["click_distance_ft"] = 0
+                            return payload
+        else:
+            hit = self._local_polygon_at([s for s, _ in available], lon, lat)
+            if hit:
+                hit_slug, hit_pan = hit
+                hit_snap = snap_map.get(hit_slug)
+                hit_rec = hit_snap.get(hit_pan) if hit_snap else None
+                if hit_rec is not None:
+                    payload = self._detail(snap_map, hit_slug, hit_rec, radius_ft, work_only, category, limit)
+                    payload["click_distance_ft"] = 0
+                    return payload
         max_dist = _float_param(params, "max_ft", 50.0, 10_000.0, 1500.0)
         best_rec = None
         best_slug = "calvert"

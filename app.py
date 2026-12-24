@@ -438,6 +438,17 @@ class Handler(BaseHTTPRequestHandler):
             self.headers_for(200, mime, len(data), cache="private, max-age=604800")
             self.end_headers()
             self.wfile.write(data)
+        elif match := re.fullmatch(r"/api/map/parcels/(1[3-5])/(\d{1,7})/(\d{1,7})\.pbf", path):
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            data = service.parcel_mvt_tile(int(match[1]), int(match[2]), int(match[3]), cache_only=params.get("offline") == "1")
+            if not data:
+                self.send_response(204)
+                self.send_header("Cache-Control", "private, max-age=604800")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._send_bytes(200, "application/x-protobuf", data, cache="private, max-age=604800", compressible=True)
         elif match := re.fullmatch(r"/api/map/parcels/(15)/(\d{1,7})/(\d{1,7})", path):
             service = self.server.map if db is self.server.library else self.server.sample_map
             data = json.dumps(service.parcel_tile(int(match[1]), int(match[2]), int(match[3]), cache_only=params.get("offline") == "1"),
