@@ -122,6 +122,97 @@ def _project_ring(ring, n: int, x: int, y: int, extent: int) -> list[tuple[float
     return pts
 
 
+def _point_in_ring(x: float, y: float, pts: list[tuple[float, float]]) -> bool:
+    inside = False
+    px_prev, py_prev = pts[-1]
+    for px, py in pts:
+        if (py > y) != (py_prev > y):
+            denom = (py_prev - py) or 1e-12
+            if x < (px_prev - px) * (y - py) / denom + px:
+                inside = not inside
+        px_prev, py_prev = px, py
+    return inside
+
+
+def _inside_parcel(x, y, exterior, holes) -> bool:
+    return _point_in_ring(x, y, exterior) and not any(_point_in_ring(x, y, hole) for hole in holes)
+
+
+def _scanline_interior(
+    exterior: list[tuple[float, float]],
+    holes: list[list[tuple[float, float]]],
+    extent: int | None = None,
+) -> tuple[float, float] | None:
+    ys = [p[1] for p in exterior]
+    min_y, max_y = min(ys), max(ys)
+    if extent is not None:
+        min_y = max(min_y, 0.0)
+        max_y = min(max_y, float(extent))
+    if max_y - min_y < 1e-6:
+        return None
+    best = None
+    best_width = -1.0
+    rings = [exterior, *holes]
+    for frac in (0.5, 0.35, 0.65, 0.2, 0.8, 0.42, 0.58, 0.1, 0.9):
+        y = min_y + (max_y - min_y) * frac
+        hits: list[float] = []
+        for ring in rings:
+            px_prev, py_prev = ring[-1]
+            for px, py in ring:
+                if (py > y) != (py_prev > y):
+                    denom = (py_prev - py) or 1e-12
+                    hits.append((px_prev - px) * (y - py) / denom + px)
+                px_prev, py_prev = px, py
+        hits.sort()
+        for left, right in zip(hits[0::2], hits[1::2]):
+            if extent is not None:
+                left = max(left, 0.0)
+                right = min(right, float(extent))
+            width = right - left
+            if width <= 1e-6:
+                continue
+            mid = (left + right) * 0.5
+            if width > best_width and _inside_parcel(mid, y, exterior, holes):
+                best_width = width
+                best = (mid, y)
+    return best
+
+
+def _interior_centroid(
+    exterior: list[tuple[float, float]],
+    holes: list[list[tuple[float, float]]],
+    extent: int | None = None,
+) -> tuple[float, float] | None:
+    """Return a point inside the exterior and outside every hole."""
+    if len(exterior) < 3:
+        return None
+
+    def usable(point):
+        if point is None:
+            return False
+        x, y = point
+        if extent is not None and not (0 <= x < extent and 0 <= y < extent):
+            return False
+        return _inside_parcel(x, y, exterior, holes)
+
+    cx, cy, abs_a2 = _ring_centroid(exterior)
+    if abs_a2 > 0 and usable((cx, cy)):
+        return cx, cy
+    xs = [p[0] for p in exterior]
+    ys = [p[1] for p in exterior]
+    bbox = ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5)
+    if usable(bbox):
+        return bbox
+    if extent is not None:
+        tile_mid = (extent * 0.5, extent * 0.5)
+        if usable(tile_mid):
+            return tile_mid
+    found = _scanline_interior(exterior, holes, extent)
+    if usable(found):
+        return found
+    return _scanline_interior(exterior, holes, None)
+
+
 def _ring_centroid(pts: list[tuple[float, float]]) -> tuple[float, float, float]:
     """Return (cx, cy, abs_area2) using the shoelace centroid formula."""
     if len(pts) < 3:
@@ -159,21 +250,46 @@ def _encode_polygon_and_centroid(
     best_area = -1.0
 
     exterior_visible = False
-    for index,raw_ring in enumerate(rings):
-        interior = index in holes
+    hole_set = set(holes or ())
+    current_exterior: list[tuple[float, float]] | None = None
+    current_holes: list[list[tuple[float, float]]] = []
+    current_area = -1.0
+
+    def _consider_part():
+        nonlocal best_centroid, best_area
+        if not current_exterior or current_area <= best_area:
+            return
+        point = _interior_centroid(current_exterior, current_holes, extent)
+        if point is None:
+            return
+        best_area = current_area
+        best_centroid = point
+
+    for index, raw_ring in enumerate(rings):
+        interior = index in hole_set
         if interior and not exterior_visible:
+            if current_exterior is not None and len(raw_ring) >= 3:
+                hole_proj = _project_ring(raw_ring, n, x, y, extent)
+                if len(hole_proj) >= 3:
+                    current_holes.append(hole_proj)
             continue
         if not interior:
+            _consider_part()
             exterior_visible = False
+            current_exterior = None
+            current_holes = []
+            current_area = -1.0
         if len(raw_ring) < 3:
             continue
         proj = _project_ring(raw_ring, n, x, y, extent)
         if len(proj) < 3:
             continue
-        cx, cy, abs_a2 = _ring_centroid(proj)
-        if not interior and not holes and abs_a2 > best_area:
-            best_area = abs_a2
-            best_centroid = (cx, cy)
+        _cx, _cy, abs_a2 = _ring_centroid(proj)
+        if interior:
+            current_holes.append(proj)
+        else:
+            current_exterior = proj
+            current_area = abs_a2
 
         pts = _clip_ring(proj, min_v, max_v)
         if len(pts) < 3:
@@ -192,7 +308,8 @@ def _encode_polygon_and_centroid(
         if len(int_pts) < 3:
             continue
 
-        # Compute 2x signed area in y-down tile coordinates; exterior rings must be > 0.
+        # MVT v2.1, y-down tile space: exterior rings clockwise (area2 > 0),
+        # interior rings counter-clockwise (area2 < 0). MapLibre drops inverted fills.
         area2 = 0
         px_prev, py_prev = int_pts[-1]
         for px, py in int_pts:
@@ -220,6 +337,8 @@ def _encode_polygon_and_centroid(
             cur_x, cur_y = px, py
         _varint_into(geom, 15)  # ClosePath count=1 -> (1<<3)|7
         has_ring = True
+
+    _consider_part()
 
     centroid_pt: tuple[int, int] | None = None
     if best_centroid is not None:

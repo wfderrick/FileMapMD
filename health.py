@@ -167,9 +167,18 @@ def relationships(db, params):
     return {"kind": kind, "page": page, "limit": limit, "total": total, "items": list(items.values())}
 
 
+def _county_group_key(item):
+    import maryland
+    slug = maryland.county_slug_for_property(item)
+    if slug:
+        return slug
+    return (item.get("county") or "").strip().lower()
+
+
 def duplicate_properties(db, params=None):
     """Find potential duplicate properties by normalized tax account or street address."""
     import re
+    import maryland
     params = params or {}
     groups = {}
     with db.connection() as conn:
@@ -179,11 +188,16 @@ def duplicate_properties(db, params=None):
                    (SELECT count(*) FROM documents d WHERE d.property_id=p.id) AS documents,
                    (SELECT count(*) FROM ajera_jobs j WHERE j.property_id=p.id) AS jobs
             FROM properties p ORDER BY p.id""").fetchall()
+    by_id = {}
     for row in rows:
         item = dict(row)
-        parcel_norm = re.sub(r"[\s.-]", "", (item["parcel_id"] or "")).upper()
-        county_norm = (item["county"] or "").strip().lower()
-        if len(parcel_norm) >= 6:
+        by_id[item["id"]] = item
+        county_norm = _county_group_key(item)
+        slug = maryland.county_slug_for_property(item)
+        parcel_norm = maryland.normalize_county_account(slug, item["parcel_id"]) if slug else ""
+        if not parcel_norm:
+            parcel_norm = re.sub(r"[\s.-]", "", (item["parcel_id"] or "")).upper()
+        if len(re.sub(r"[\s.-]", "", parcel_norm)) >= 6:
             key = ("parcel", f"{county_norm}|{parcel_norm}")
             groups.setdefault(key, []).append(item)
         addr_norm = re.sub(r"[^a-z0-9]+", " ", (item["address"] or "").lower()).strip()
@@ -191,16 +205,48 @@ def duplicate_properties(db, params=None):
         if addr_norm and len(addr_norm) >= 5 and any(ch.isdigit() for ch in addr_norm):
             key = ("address", f"{county_norm}|{city_norm}|{addr_norm}")
             groups.setdefault(key, []).append(item)
-    items = []
-    seen_sets = set()
+
+    parent = {pid: pid for pid in by_id}
+
+    def find(pid):
+        while parent[pid] != pid:
+            parent[pid] = parent[parent[pid]]
+            pid = parent[pid]
+        return pid
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    evidence = {}
     for (kind, ref), members in groups.items():
         if len(members) < 2:
             continue
-        sig = tuple(m["id"] for m in members)
-        if sig in seen_sets:
+        ids = [m["id"] for m in members]
+        for other in ids[1:]:
+            union(ids[0], other)
+        for pid in ids:
+            evidence.setdefault(pid, []).append((kind, ref))
+
+    clusters = {}
+    for pid in by_id:
+        clusters.setdefault(find(pid), []).append(by_id[pid])
+    items = []
+    for members in clusters.values():
+        if len(members) < 2:
             continue
-        seen_sets.add(sig)
-        items.append({"kind": kind, "key": ref, "count": len(members), "properties": members})
+        members.sort(key=lambda m: m["id"])
+        kinds = []
+        keys = []
+        for member in members:
+            for kind, ref in evidence.get(member["id"], ()):
+                if kind not in kinds:
+                    kinds.append(kind)
+                if ref not in keys:
+                    keys.append(ref)
+        kind = kinds[0] if len(kinds) == 1 else "mixed"
+        items.append({"kind": kind, "key": " · ".join(keys), "count": len(members), "properties": members})
     items.sort(key=lambda g: (-g["count"], g["kind"], g["properties"][0]["id"]))
     return {"total": len(items), "items": items[:100]}
 
@@ -227,6 +273,12 @@ def merge_properties(db, keep_id, drop_id):
         conn.execute("UPDATE link_changes SET old_property=? WHERE old_property=?", (keep, drop))
         conn.execute("UPDATE link_changes SET new_property=? WHERE new_property=?", (keep, drop))
         conn.execute("UPDATE link_reports SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("UPDATE document_issues SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("UPDATE document_links SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("""DELETE FROM project_deliverables WHERE property_id=? AND project_key IN
+            (SELECT project_key FROM project_deliverables WHERE property_id=?)""", (drop, keep))
+        conn.execute("UPDATE project_deliverables SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("UPDATE ajera_holds SET previous_property=? WHERE previous_property=?", (keep, drop))
         # Preserve pending match candidates without violating (document_id, property_id) PK.
         conn.execute("""DELETE FROM match_candidates WHERE property_id=? AND document_id IN
             (SELECT document_id FROM match_candidates WHERE property_id=?)""", (drop, keep))
@@ -240,7 +292,9 @@ def merge_properties(db, keep_id, drop_id):
         kept = conn.execute("SELECT * FROM properties WHERE id=?", (keep,)).fetchone()
         from library import compact
         from organization import location_text
+        from property_coordinates import update_one
         prop_dict = dict(kept)
+        update_one(db, conn, keep, prop_dict)
         conn.execute("DELETE FROM property_search WHERE rowid=?", (keep,))
         search_text = " ".join([
             str(prop_dict.get(k) or "") for k in (
@@ -305,10 +359,35 @@ def property_timeline(db, property_id, params=None):
     return {"property_id": pid, "total": len(events), "items": events[:200]}
 
 
+_OPS_TTL = 6.0
+
+
+def _ops_cache_key(db):
+    import matching
+    import time
+    with db.connection() as conn:
+        rev = matching.revision(conn)
+        jobs = conn.execute(
+            "SELECT coalesce(max(id),0), coalesce(max(updated_at),''), count(*) FROM background_jobs"
+        ).fetchone()
+        cad = conn.execute(
+            "SELECT count(*), coalesce(max(checked_at),'') FROM cad_reports"
+        ).fetchone()
+        props = conn.execute("SELECT count(*), coalesce(max(updated_at),'') FROM properties").fetchone()
+    return (rev, tuple(jobs), tuple(cad), tuple(props), round(time.monotonic() / _OPS_TTL))
+
+
 def operations_dashboard(db):
     """Consolidated operations snapshot for indexing, matching jobs, coverage, and reviews."""
     import matching
     import cad_tools
+    import time
+    matching.maintain_jobs(db)
+    key = _ops_cache_key(db)
+    cached = getattr(db, "_ops_dashboard_cache", None)
+    now = time.monotonic()
+    if cached and cached[0] == key and cached[1] > now:
+        return cached[2]
     cov = summary(db)
     jobs = matching.list_jobs(db, limit=15)
     cad_deps = cad_tools.dependencies(db, {"warnings_only": "1"})
@@ -325,7 +404,7 @@ def operations_dashboard(db):
         ajera_holds = conn.execute("SELECT count(*) FROM ajera_holds").fetchone()[0]
         open_reports = conn.execute("SELECT count(*) FROM link_reports WHERE resolved_at IS NULL").fetchone()[0]
         prop_pending = conn.execute("SELECT count(*) FROM match_candidates WHERE decision='pending'").fetchone()[0]
-    return {
+    result = {
         "coverage": {k: cov[k] for k in _COUNTS},
         "sources": sources,
         "jobs": jobs,
@@ -346,3 +425,5 @@ def operations_dashboard(db):
             "missing_xrefs": cad_deps["missing_references"],
         },
     }
+    db._ops_dashboard_cache = (key, now + _OPS_TTL, result)
+    return result

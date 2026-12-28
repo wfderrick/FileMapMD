@@ -749,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json(matching.assign_group(
                 db, hub, meta.get("mode"), meta.get("group_key"), params=meta,
-                scope=meta.get("scope","matching"),preview=meta.get("preview") or "",
+                scope=meta.get("scope","matching"),preview=meta.get("preview"),
                 property_id=meta.get("property_id"),
                 county_slug=meta.get("county", ""),
                 account=meta.get("account", ""),
@@ -759,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(matching.decide_county_many(db, hub, meta.get("items"), meta.get("action")))
         elif path == "/api/matches/county/accept-high":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
-            self.json(matching.accept_high_county(db, hub, meta, preview=meta.get("preview") or ""))
+            self.json(matching.accept_high_county(db, hub, meta, preview=meta.get("preview")))
         elif path == "/api/matches/county/scan":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json(matching.suggest_from_counties(db, hub))

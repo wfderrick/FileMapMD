@@ -267,6 +267,8 @@ class Library:
                 for key in additions:
                     if key not in existing:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {key} TEXT NOT NULL DEFAULT ''")
+            import ajera
+            ajera.ensure_holds_fk(conn)
             conn.execute("PRAGMA user_version=5")
 
     @contextmanager
