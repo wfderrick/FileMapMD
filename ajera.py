@@ -5,6 +5,7 @@ site/project address, parcel/tax ID, or subdivision and lot.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 import csv
 import io
 import os
@@ -17,7 +18,7 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from library import AppError, clean, compact, positive, timestamp
-from matching import _plat, _street, _words, invalidate
+from matching import _link, _plat, _street, _words, invalidate
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ROWS = 20000
@@ -62,6 +63,10 @@ CREATE TABLE IF NOT EXISTS ajera_folder_links (
     source_id INTEGER,
     origin TEXT NOT NULL DEFAULT 'auto',
     linked_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ajera_holds (
+    folder_path TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES ajera_jobs(id),
+    previous_property INTEGER NOT NULL, previous_origin TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS folder_match_candidates (
     id INTEGER PRIMARY KEY,
@@ -160,6 +165,25 @@ _LOCK = threading.Lock()
 _JOB_TOKEN = re.compile(
     r"(?<![^\W_])(?:[A-Za-z]{1,16}-?)?\d{1,8}(?:-\d{1,6})?[A-Za-z]?(?![^\W_]|-\d)"
 )
+_CHILD_PROJECT_TOKEN = re.compile(
+    r"(?<![^\W_])(?:[A-Za-z]{2,6}-\d{2,6}|\d{2,4}-\d{2,6}[A-Za-z]?)(?![^\W_]|-\d)"
+)
+_DATE_LIKE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_NON_PROJECT_PREFIX = {"rev", "lot", "sec", "blk", "block", "sheet", "phase", "vol", "part", "div", "fig", "page", "pg", "no"}
+
+
+def _child_project_keys(name):
+    """Return normalized project-shaped tokens in a subfolder name, ignoring years/labels/dates."""
+    keys = set()
+    for match in _CHILD_PROJECT_TOKEN.finditer(name or ""):
+        raw = match.group(0)
+        if _DATE_LIKE.match(raw):
+            continue
+        prefix = raw.split("-", 1)[0].casefold()
+        if prefix in _NON_PROJECT_PREFIX:
+            continue
+        keys.add(job_key(raw))
+    return keys
 
 
 def job_key(value):
@@ -458,49 +482,76 @@ def _site_ready(job):
                 or (job.get("subdivision") and job.get("lot")))
 
 
-def _match_existing_property(conn, job):
-    """Match a job to one existing property using site/parcel/plat only."""
-    hits = {}
-    parcel = compact(job.get("parcel_id") or "")
-    if parcel:
-        for row in conn.execute("SELECT id, parcel_id, address FROM properties"):
-            if compact(row["parcel_id"]) == parcel or compact(row["parcel_id"]).endswith(parcel):
-                hits[row["id"]] = "parcel"
-    site = (job.get("site_address") or "").strip()
-    if site:
-        target = _street(_words(site))
-        if len(target) >= 3 and target[0][:1].isdigit():
-            for row in conn.execute("SELECT id, address FROM properties WHERE address<>''"):
-                street = _street(_words(row["address"]))
-                if street == target:
-                    hits.setdefault(row["id"], "site_address")
-    if job.get("subdivision") and job.get("lot"):
-        plat = _plat(job)
-        for row in conn.execute(
-            "SELECT id, subdivision, lot, block, section FROM properties WHERE subdivision<>'' AND lot<>''"
-        ):
-            known = _plat(dict(row))
-            if known[0] == plat[0] and known[1] == plat[1] and not any(
-                    a and b and a != b for a, b in zip(plat[2:], known[2:])):
-                hits.setdefault(row["id"], "plat")
-    if len(hits) == 1:
-        pid, basis = next(iter(hits.items()))
-        return pid, basis
-    if len(hits) > 1:
-        # Prefer parcel, then site address, then plat when they agree on one property.
-        for basis in ("parcel", "site_address", "plat"):
-            chosen = [pid for pid, kind in hits.items() if kind == basis]
-            if len(chosen) == 1 and all(kind == basis or pid == chosen[0] for pid, kind in hits.items()):
-                return chosen[0], basis
-        return None, "ambiguous"
-    return None, ""
+class _PropertyIndex:
+    """Look up normalized site evidence once for an import, including newly created sites."""
+    def __init__(self, conn):
+        self.by_key = defaultdict(dict)
+        for p in conn.execute("SELECT id,parcel_id,address,county,state,city,subdivision,lot,block,section FROM properties"):
+            self.add(dict(p))
+
+    @staticmethod
+    def keys(p):
+        import maryland
+        slug = maryland.county_slug_for_property(p)
+        raw = p.get("parcel_id") or ""
+        pan = maryland.normalize_county_account(slug,raw)
+        if raw:
+            yield "parcel",compact(pan or raw)
+        if p.get("address"):
+            street = _street(_words(p["address"]))
+            if len(street)>=3 and street[0][:1].isdigit():
+                yield "site_address",street
+        if p.get("lot") and p.get("subdivision"):
+            yield "plat",_plat(p)[:2]
+
+    def add(self, prop):
+        for key in self.keys(prop):
+            self.by_key[key][prop["id"]] = prop
+
+    def match(self, job):
+        import maryland
+        site = dict(job,address=job["site_address"],city=job["site_city"],state=job["site_state"])
+        slug = maryland.county_slug_for_property(site)
+        if (job["site_state"].strip().lower() in ("","md","maryland") and not slug):
+            return None, "County needed" if _site_ready(job) else ""
+        if slug and job["parcel_id"] and not maryland.normalize_county_account(slug,job["parcel_id"]):
+            return None, "Incomplete account"
+        hits, conflicts = {}, []
+        for key in self.keys(site):
+            for pid,p in self.by_key.get(key,{}).items():
+                known = maryland.county_slug_for_property(p)
+                other_county = (slug != known if slug or known else
+                                compact(site["county"])!=compact(p.get("county","")))
+                other_state = (site["state"] and p.get("state") and not (slug and known)
+                               and compact(site["state"])!=compact(p["state"]))
+                other_site = (site["address"] and p.get("address") and
+                              _street(_words(site["address"]))!=_street(_words(p["address"])))
+                other_plat = any(a and b and a!=b for a,b in zip(_plat(site),_plat(p)))
+                other_parcel = False
+                if site["parcel_id"] and p.get("parcel_id"):
+                    other_parcel = next(self.keys(site)) != next(self.keys(p))
+                other_city = (site["city"] and p.get("city") and compact(site["city"])!=compact(p["city"]))
+                if other_county or other_state or other_site or other_plat or other_parcel or other_city:
+                    conflicts.append(p)
+                else:
+                    hits.setdefault(pid,key[0])
+        if len(hits)==1:
+            pid,basis = next(iter(hits.items()))
+            if basis=="parcel" or not conflicts:
+                return pid,basis
+        if hits:
+            return None,"ambiguous"
+        if conflicts:
+            prior = conflicts[0]
+            return None,"Conflict with " + " ".join(str(prior.get(k) or "") for k in ("county","parcel_id","address"))
+        return None,""
 
 
-def _ensure_property(db, conn, job):
-    pid, basis = _match_existing_property(conn, job)
+def _ensure_property(db, conn, job, index):
+    pid, basis = index.match(job)
     if pid:
         return pid, basis
-    if basis == "ambiguous" or not _site_ready(job):
+    if basis or not _site_ready(job):
         if job.get("billing_address") and not _site_ready(job):
             return None, "billing_clue"
         return None, basis or ""
@@ -519,28 +570,41 @@ def _ensure_property(db, conn, job):
         "tax_map": job.get("tax_map") or "",
         "notes": f"Created from Ajera job {job['job_number']}.",
     })
+    index.add(created)
     return created["id"], "created"
 
 
-def resolve_jobs(db, conn):
-    rows = conn.execute("SELECT * FROM ajera_jobs").fetchall()
-    for row in rows:
-        job = dict(row)
-        pid, basis = _ensure_property(db, conn, job)
-        conn.execute(
-            "UPDATE ajera_jobs SET property_id=?, match_basis=?, updated_at=? WHERE id=?",
-            (pid, basis, timestamp(), job["id"]),
-        )
+def resolve_jobs(db, conn, changed):
+    if not changed:
+        return
+    index = _PropertyIndex(conn)
+    for key in changed:
+        job = dict(conn.execute("SELECT * FROM ajera_jobs WHERE job_key=?", (key,)).fetchone())
+        pid, basis = _ensure_property(db, conn, job, index)
+        if job["property_id"] != pid or basis.startswith("Conflict"):
+            # Remove inheritance immediately, even if the subsequent folder scan is interrupted.
+            conn.execute("""INSERT INTO ajera_holds(folder_path,job_id,previous_property,previous_origin)
+                SELECT folder_path,job_id,property_id,origin FROM ajera_folder_links WHERE job_id=?
+                ON CONFLICT(folder_path) DO NOTHING""",(job["id"],))
+            conn.execute("DELETE FROM ajera_folder_links WHERE job_id=?", (job["id"],))
+            conn.execute("DELETE FROM folder_match_candidates WHERE job_id=? AND decision='accepted'",(job["id"],))
+        conn.execute("UPDATE ajera_jobs SET property_id=?,match_basis=?,updated_at=? WHERE id=?",
+                     (pid,basis,timestamp(),job["id"]))
 
 
 def import_rows(db, headers, rows, mapping):
     resolved, jobs, skipped = apply_mapping(headers, rows, mapping)
     now = timestamp()
     created = updated = 0
+    changed = []
     with db.connection(write=True) as conn:
         for job in jobs:
-            existing = conn.execute("SELECT id FROM ajera_jobs WHERE job_key=?", (job["job_key"],)).fetchone()
+            existing = conn.execute("SELECT * FROM ajera_jobs WHERE job_key=?", (job["job_key"],)).fetchone()
             values = [job[field] for field in FIELDS]
+            if existing and all(existing[field]==job[field] for field in FIELDS):
+                updated += 1
+                continue
+            changed.append(job["job_key"])
             if existing:
                 assignments = ", ".join(f"{field}=?" for field in FIELDS)
                 conn.execute(
@@ -557,7 +621,7 @@ def import_rows(db, headers, rows, mapping):
                     (*values, job["job_key"], now, now),
                 )
                 created += 1
-        resolve_jobs(db, conn)
+        resolve_jobs(db, conn, changed)
         invalidate(conn)
     matched = match_folders(db)
     return {
@@ -651,60 +715,93 @@ def _name_tokens(value):
 
 
 def _linked_files(conn):
-    return conn.execute("""
-        SELECT d.id, d.property_id, d.project_number, v.filename, v.location, sf.source_id, src.root
+    sql = """
+        SELECT d.id, d.property_id, v.id AS version_id, v.filename, v.location, sf.source_id, src.root
         FROM documents d
         JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
         LEFT JOIN source_files sf ON sf.version_id=v.id
         LEFT JOIN sources src ON src.id=sf.source_id
         WHERE v.storage='link' AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'
-    """).fetchall()
+    """
+    return conn.stream(sql,()) if hasattr(conn,"stream") else conn.execute(sql)
+
+
+def _scan_files(db):
+    with db.connection() as reader:
+        yield from _linked_files(reader)
+
+
+def folder_hold_index(conn):
+    """Normalized folder paths whose Ajera inheritance is suspended."""
+    return {_norm_path(r[0]) for r in conn.execute("SELECT folder_path FROM ajera_holds")}
+
+
+def is_location_held(conn, location, holds=None):
+    """Return True when any ancestor folder of location has a suspended Ajera hold."""
+    if not location:
+        return False
+    held = folder_hold_index(conn) if holds is None else holds
+    if not held:
+        return False
+    return any(_norm_path(folder) in held for folder in Path(location).parents)
+
+
+def folder_index(conn):
+    """Nearest folder wins. A suspended, unresolved, dismissed, or child-project folder blocks its parent."""
+    links = {_norm_path(r["folder_path"]): dict(r) for r in conn.execute("""
+        SELECT l.folder_path,l.job_id,l.property_id,j.job_number,j.job_key
+        FROM ajera_folder_links l JOIN ajera_jobs j ON j.id=l.job_id""")}
+    for row in conn.execute("""SELECT folder_path FROM ajera_holds UNION
+            SELECT folder_path FROM folder_match_candidates WHERE decision IN ('pending','dismissed')"""):
+        links.setdefault(_norm_path(row[0]), None)
+    return links
+
+
+def _nearest(location, links):
+    child_keys = set()
+    for folder in Path(location).parents:
+        key = _norm_path(folder)
+        if key in links:
+            entry = links[key]
+            if not entry:
+                return None
+            parent_key = entry.get("job_key") or job_key(entry.get("job_number", ""))
+            if any(ck != parent_key for ck in child_keys):
+                return None
+            return entry
+        child_keys.update(_child_project_keys(folder.name))
+    return None
 
 
 def inherit_document(conn, db, document_id, location, links=None):
-    """Assign a newly indexed file when its project folder is already linked."""
-    if links is None:
-        links = conn.execute("SELECT folder_path, job_id, property_id FROM ajera_folder_links").fetchall()
-    if not links:
+    links = folder_index(conn) if links is None else links
+    if is_location_held(conn, location):
         return False
-    row = conn.execute("SELECT property_id, project_number FROM documents WHERE id=?", (document_id,)).fetchone()
-    if not row or row["property_id"] is not None:
-        return False
-    match = None
-    for link in links:
-        if _under(location, link["folder_path"]):
-            if match is None or len(link["folder_path"]) > len(match["folder_path"]):
-                match = link
+    match = _nearest(location, links) if links else None
     if not match:
         return False
-    job = conn.execute("SELECT job_number FROM ajera_jobs WHERE id=?", (match["job_id"],)).fetchone()
-    now = timestamp()
-    project = row["project_number"] or (job["job_number"] if job else "")
-    conn.execute(
-        "UPDATE documents SET property_id=?, project_number=?, updated_at=? WHERE id=? AND property_id IS NULL",
-        (match["property_id"], project, now, document_id),
-    )
-    conn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (document_id,))
-    conn.execute("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'", (document_id,))
-    db._index(conn, document_id)
-    return True
+    return _link(conn, db, document_id, match["property_id"], "Inherited Ajera job " + match["job_number"],
+                 None, match["job_number"], automatic=True)
 
 
-def _assign_folder_files(conn, db, folder_path, property_id, job_number):
-    now = timestamp()
+def _assign_folder_files(conn, db, folder_path, property_id, job_number, rows=None):
+    batch = secrets.token_hex(16)
+    holds = folder_hold_index(conn)
+    if _norm_path(folder_path) in holds:
+        return 0
+    if rows is None:
+        links = folder_index(conn)
+        rows = [(r["id"], r["version_id"]) for r in _linked_files(conn) if r["property_id"] is None
+                and (_nearest(r["location"], links) or {}).get("folder_path") == folder_path]
     assigned = 0
-    for row in _linked_files(conn):
-        if row["property_id"] is not None or not _under(row["location"], folder_path):
+    for doc, version in rows:
+        ver_row = conn.execute("""SELECT v.location FROM versions v LEFT JOIN source_files sf ON sf.version_id=v.id
+                LEFT JOIN sources src ON src.id=sf.source_id WHERE v.id=? AND v.storage='link'
+                AND v.id=(SELECT max(id) FROM versions WHERE document_id=?)
+                AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'""", (version, doc)).fetchone()
+        if not ver_row or is_location_held(conn, ver_row["location"], holds):
             continue
-        project = row["project_number"] or job_number
-        conn.execute(
-            "UPDATE documents SET property_id=?, project_number=?, updated_at=? WHERE id=? AND property_id IS NULL",
-            (property_id, project, now, row["id"]),
-        )
-        conn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (row["id"],))
-        conn.execute("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'", (row["id"],))
-        db._index(conn, row["id"])
-        assigned += 1
+        assigned += _link(conn, db, doc, property_id, "Ajera job " + job_number, batch, job_number, automatic=True)
     return assigned
 
 
@@ -712,13 +809,13 @@ def match_folders(db, *, auto_link=True):
     """Match Ajera jobs to indexed project folders and inherit confident links."""
     with db.connection() as conn:
         jobs = [dict(row) for row in conn.execute("SELECT * FROM ajera_jobs")]
-        files = _linked_files(conn)
+        if not jobs:
+            return {"folders":0,"auto_linked":0,"suggested":0,"inherited":0}
+        holds = {r["folder_path"]:dict(r) for r in conn.execute("SELECT * FROM ajera_holds")}
         existing_links = {row["folder_path"]: dict(row) for row in conn.execute("SELECT * FROM ajera_folder_links")}
         dismissed = {(row["folder_path"], row["job_id"]) for row in conn.execute(
             "SELECT folder_path, job_id FROM folder_match_candidates WHERE decision='dismissed'"
         )}
-    if not jobs:
-        return {"folders": 0, "auto_linked": 0, "suggested": 0, "inherited": 0}
 
     by_key = {job["job_key"]: job for job in jobs}
     # Pre-index job name/client tokens by word so folder matching avoids O(files * jobs).
@@ -733,11 +830,20 @@ def match_folders(db, *, auto_link=True):
         if c_words:
             anchor = min(c_words)
             client_index.setdefault(anchor, []).append((job, c_words))
+    dismissed_folders = {_norm_path(fp) for fp, _jid in dismissed}
+    hold_norms = {_norm_path(fp) for fp in holds}
     folder_hits = {}
-    for row in files:
+    jobs_by_id = {j["id"]: j for j in jobs}
+    for row in _scan_files(db):
         prefixes = _folder_prefixes(row["location"], row["root"] or "")
         chosen = None
-        for folder in prefixes:
+        chosen_idx = -1
+        for idx, folder in enumerate(prefixes):
+            prior = holds.get(folder) or existing_links.get(folder)
+            if prior:
+                chosen = (folder, [jobs_by_id[prior["job_id"]]], [])
+                chosen_idx = idx
+                continue
             name = Path(folder).name
             keys = _job_keys_in_text(name)
             matched_jobs = [by_key[key] for key in keys if key in by_key]
@@ -757,18 +863,38 @@ def match_folders(db, *, auto_link=True):
                             seen_jobs.add(job["id"])
             if matched_jobs or name_hits:
                 chosen = (folder, matched_jobs, name_hits)
+                chosen_idx = idx
         if not chosen:
             continue
+        # Never inherit a parent folder across a child folder that represents its own project or hold.
+        if chosen_idx < len(prefixes) - 1:
+            parent_keys = {j["job_key"] for j in chosen[1]}
+            blocked = False
+            for child in prefixes[chosen_idx + 1:]:
+                child_norm = _norm_path(child)
+                if child_norm in hold_norms or child_norm in dismissed_folders:
+                    blocked = True
+                    break
+                child_proj_keys = _child_project_keys(Path(child).name)
+                if child_proj_keys and any(ck not in parent_keys for ck in child_proj_keys):
+                    blocked = True
+                    break
+            if blocked:
+                continue
         folder, matched_jobs, name_hits = chosen
         entry = folder_hits.setdefault(folder, {
             "source_id": row["source_id"],
             "jobs": {},
             "files": [],
             "unassigned": 0,
+            "rows": [],
         })
-        entry["files"].append(row["filename"])
+        entry["count"] = entry.get("count",0)+1
+        if len(entry["files"])<3:
+            entry["files"].append(row["filename"])
         if row["property_id"] is None:
             entry["unassigned"] += 1
+            entry["rows"].append((row["id"],row["version_id"]))
         for job in matched_jobs:
             entry["jobs"][job["id"]] = (job, "job number")
         if not matched_jobs:
@@ -778,19 +904,24 @@ def match_folders(db, *, auto_link=True):
     auto_linked = suggested = inherited = 0
     now = timestamp()
     with db.connection(write=True) as conn:
+        if ([(r[0],r[1]) for r in conn.execute("SELECT id,updated_at FROM ajera_jobs ORDER BY id")]
+                != sorted((j["id"],j["updated_at"]) for j in jobs)
+                or existing_links != {r["folder_path"]:dict(r) for r in conn.execute("SELECT * FROM ajera_folder_links")}):
+            raise AppError("Ajera jobs or links changed. Run folder matching again.",409)
         conn.execute("DELETE FROM folder_match_candidates WHERE decision='pending'")
         for folder, entry in folder_hits.items():
             jobs_here = list(entry["jobs"].values())
             if folder in existing_links:
                 link = existing_links[folder]
-                job = next((item for item in jobs if item["id"] == link["job_id"]), None)
+                job = jobs_by_id[link["job_id"]]
                 inherited += _assign_folder_files(
-                    conn, db, folder, link["property_id"], job["job_number"] if job else ""
+                    conn, db, folder, link["property_id"], job["job_number"], entry["rows"]
                 )
                 continue
             unique_number = [pair for pair in jobs_here if pair[1] == "job number"]
             confident = (
-                auto_link and len(jobs_here) == 1 and len(unique_number) == 1
+                auto_link and folder not in holds and (folder,jobs_here[0][0]["id"]) not in dismissed
+                and len(jobs_here) == 1 and len(unique_number) == 1
                 and unique_number[0][0]["property_id"]
                 and unique_number[0][0]["match_basis"] not in {"billing_clue", "ambiguous"}
             )
@@ -803,7 +934,7 @@ def match_folders(db, *, auto_link=True):
                          property_id=excluded.property_id, origin=excluded.origin, linked_at=excluded.linked_at""",
                     (folder, job["id"], job["property_id"], entry["source_id"], "auto", now),
                 )
-                inherited += _assign_folder_files(conn, db, folder, job["property_id"], job["job_number"])
+                inherited += _assign_folder_files(conn, db, folder, job["property_id"], job["job_number"],entry["rows"])
                 auto_linked += 1
                 continue
             for job, signal in jobs_here:
@@ -814,7 +945,17 @@ def match_folders(db, *, auto_link=True):
                     reasons.append(job["project_name"])
                 reasons.append(f"Matched by {signal}")
                 confidence = "Review"
-                if job["match_basis"] == "billing_clue" or not job["property_id"]:
+                if folder in holds:
+                    hold = holds[folder]
+                    reasons.append(f"Site changed. Inheritance paused for {entry['count']} files. "
+                                   f"Previous property #{hold['previous_property']} ({hold['previous_origin']}). "
+                                   "Existing assignments will be preserved.")
+                elif job["match_basis"].startswith("Conflict"):
+                    reasons.extend([job["match_basis"],"Imported site " + " ".join(
+                        job[k] for k in ("county","parcel_id","site_address"))])
+                elif job["match_basis"] in ("County needed","Incomplete account","ambiguous"):
+                    reasons.append(job["match_basis"]+" · "+job["county"]+" "+job["parcel_id"])
+                elif job["match_basis"] == "billing_clue" or not job["property_id"]:
                     reasons.append("Billing address is not used to assign a property")
                     if job.get("billing_address"):
                         reasons.append("Billing clue: " + job["billing_address"])
@@ -836,7 +977,7 @@ def match_folders(db, *, auto_link=True):
                          sample_files=excluded.sample_files
                        WHERE folder_match_candidates.decision='pending'""",
                     (entry["source_id"], folder, job["id"], job["property_id"],
-                     " · ".join(reasons), confidence, entry["unassigned"] or len(entry["files"]),
+                     " · ".join(reasons), confidence, entry["unassigned"] or entry["count"],
                      " · ".join(entry["files"][:3])),
                 )
                 suggested += 1
@@ -847,6 +988,71 @@ def match_folders(db, *, auto_link=True):
         "suggested": suggested,
         "inherited": inherited,
     }
+
+
+def list_holds(db):
+    """List suspended Ajera folder holds with old vs current job property context."""
+    with db.connection() as conn:
+        rows = conn.execute("""
+            SELECT h.folder_path, h.job_id, h.previous_property, h.previous_origin,
+                   j.job_number, j.project_name, j.property_id AS current_property,
+                   j.match_basis, j.site_address, j.county, j.parcel_id,
+                   op.address AS previous_address, op.parcel_id AS previous_parcel,
+                   np.address AS current_address, np.parcel_id AS current_parcel
+            FROM ajera_holds h
+            JOIN ajera_jobs j ON j.id=h.job_id
+            LEFT JOIN properties op ON op.id=h.previous_property
+            LEFT JOIN properties np ON np.id=j.property_id
+            ORDER BY h.folder_path""").fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            norm = _norm_path(item["folder_path"]).replace("\\", "/")
+            item["file_count"] = conn.execute(
+                "SELECT count(*) FROM doc_groups WHERE eligible=1 AND (folder_norm=? OR folder_norm LIKE ?)",
+                (norm, norm + "/%"),
+            ).fetchone()[0]
+            items.append(item)
+    return {"total": len(items), "items": items}
+
+
+def resolve_hold(db, meta):
+    """Explicitly resolve a suspended Ajera folder hold: relink, release, or dismiss."""
+    if not isinstance(meta, dict):
+        raise AppError("Invalid hold action.")
+    folder_path = (meta.get("folder_path") or "").strip()
+    action = (meta.get("action") or "").strip()
+    if not folder_path or action not in ("relink", "release", "dismiss"):
+        raise AppError("Choose a valid hold folder and action (relink, release, or dismiss).")
+    now = timestamp()
+    with db.connection(write=True) as conn:
+        hold = conn.execute("SELECT * FROM ajera_holds WHERE folder_path=?", (folder_path,)).fetchone()
+        if not hold:
+            raise AppError("This hold is no longer active.", 409)
+        job = conn.execute("SELECT * FROM ajera_jobs WHERE id=?", (hold["job_id"],)).fetchone()
+        assigned = 0
+        if action == "relink":
+            if not job or not job["property_id"]:
+                raise AppError("This Ajera job does not have a confirmed property to link.", 409)
+            conn.execute("DELETE FROM ajera_holds WHERE folder_path=?", (folder_path,))
+            conn.execute("""
+                INSERT INTO ajera_folder_links(folder_path,job_id,property_id,source_id,origin,linked_at)
+                VALUES(?,?,?,?, 'manual', ?)
+                ON CONFLICT(folder_path) DO UPDATE SET job_id=excluded.job_id,
+                  property_id=excluded.property_id, origin='manual', linked_at=excluded.linked_at""",
+                (folder_path, job["id"], job["property_id"], None, now),
+            )
+            assigned = _assign_folder_files(conn, db, folder_path, job["property_id"], job["job_number"])
+        elif action == "release":
+            conn.execute("DELETE FROM ajera_holds WHERE folder_path=?", (folder_path,))
+        else:
+            conn.execute("DELETE FROM ajera_holds WHERE folder_path=?", (folder_path,))
+            conn.execute(
+                "UPDATE folder_match_candidates SET decision='dismissed' WHERE folder_path=? AND job_id=?",
+                (folder_path, hold["job_id"]),
+            )
+        invalidate(conn)
+    return {"folder_path": folder_path, "action": action, "assigned": assigned}
 
 
 def folder_queue(db, params=None):
@@ -918,6 +1124,7 @@ def decide_folder(db, meta):
                  property_id=excluded.property_id, origin=excluded.origin, linked_at=excluded.linked_at""",
             (row["folder_path"], row["job_id"], pid, row["source_id"], "review", now),
         )
+        conn.execute("DELETE FROM ajera_holds WHERE folder_path=?",(row["folder_path"],))
         assigned = _assign_folder_files(conn, db, row["folder_path"], pid, row["job_number"])
         conn.execute("UPDATE folder_match_candidates SET decision='accepted' WHERE id=?", (candidate_id,))
         conn.execute(

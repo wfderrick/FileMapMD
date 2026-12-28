@@ -111,6 +111,24 @@ def _ring_contains(lon: float, lat: float, ring) -> bool:
     return inside
 
 
+def _parcel_parts(blob):
+    parts = json.loads(zlib.decompress(blob).decode("ascii"))
+    return parts if isinstance(parts,dict) else {"g":parts,"h":[]}
+
+
+def _parcel_contains(lon,lat,parts):
+    holes = set(parts.get("h",()))
+    hit = False
+    for i,ring in enumerate(parts["g"]):
+        if i not in holes:
+            if hit:
+                return True
+            hit = _ring_contains(lon,lat,ring)
+        elif hit and _ring_contains(lon,lat,ring):
+            hit = False
+    return hit
+
+
 def _distance_ft(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Haversine distance in US survey/international feet."""
     r_lat1 = math.radians(lat1)
@@ -1005,23 +1023,10 @@ def _compact_polygon_features(raw_json: bytes):
         pan = maryland.normalize_county_account(county_slug, acct)
         if not pan:
             continue
-        gtype = geom.get("type")
-        coords = geom.get("coordinates")
-        rings = []
-        if gtype == "Polygon" and coords:
-            ring = _ring_lonlat(coords[0] if coords else None)
-            if len(ring) >= 3:
-                rings = [ring]
-        elif gtype == "MultiPolygon" and coords:
-            for poly in coords:
-                if not poly:
-                    continue
-                ring = _ring_lonlat(poly[0])
-                if len(ring) >= 3:
-                    rings.append(ring)
-        if not rings:
+        parts = maryland.parcel_parts(geom)
+        if not parts["g"]:
             continue
-        item = {"id": pan, "county": county_slug, "g": rings}
+        item = {"id": pan, "county": county_slug, **parts}
         if re.fullmatch(r"\d{2}[0-9A-Za-z ]{6,22}", acct):
             item["account_key"] = acct
         for out_key, src_key in (
@@ -1109,16 +1114,23 @@ def _parcel_query_count(params: dict) -> int | None:
 
 
 def _merge_parcel_pages(pages: list[list[dict]]) -> list[dict]:
-    merged = []
-    seen = set()
+    merged = {}
     for items in pages:
         for item in items:
-            key = (item.get("county", ""), item.get("id", ""))
-            if key in seen:
+            key = (item.get("county",""), item.get("id",""))
+            if key not in merged:
+                merged[key] = {**item,"g":list(item["g"])}
+                if "h" in item:
+                    merged[key]["h"] = list(item["h"])
                 continue
-            seen.add(key)
-            merged.append(item)
-    return merged
+            existing = merged[key]
+            if existing["g"] == item["g"]:
+                continue
+            offset = len(existing["g"])
+            if item.get("h"):
+                existing.setdefault("h",[]).extend(offset+i for i in item["h"])
+            existing["g"].extend(item["g"])
+    return list(merged.values())
 
 
 def _fetch_parcels(params: dict) -> list[dict]:
@@ -1250,6 +1262,8 @@ class MapService:
         self._metrics_cache = {}
         self._mvt_stamp = 0.0
         self._mvt_stamp_at = 0.0
+        self._mvt_warm = {"running": False, "county": "", "done": 0, "total": 0, "error": ""}
+        self._mvt_warm_lock = threading.Lock()
         self._offline_file = db.data_dir / "map-offline"
         self.force_offline = setting("MAP_OFFLINE") == "1"
         self.offline = self.force_offline or self._offline_file.exists()
@@ -1706,12 +1720,106 @@ class MapService:
                         params.append(limit)
                     rows = conn.execute(sql, params)
                     for account, blob in rows:
-                        rings = json.loads(zlib.decompress(blob).decode("ascii"))
-                        found_items.append({"id": account, "county": slug, "g": rings})
+                        found_items.append({"id":account,"county":slug,**_parcel_parts(blob)})
             except (OSError, sqlite3.Error, ValueError, zlib.error):
                 uncovered_slugs.add(slug)
                 continue
         return found_items, covered_slugs, uncovered_slugs
+
+    def hover_parcel(self, county_slug: str, account: str):
+        """Fast public parcel lookup for map hover tooltips (never leaks company data)."""
+        if county_slug not in maryland.COUNTIES:
+            raise AppError("Unknown Maryland county.", 404)
+        pan = maryland.normalize_county_account(county_slug, account)
+        if not pan:
+            return {"found": False}
+        if self.directory.demo:
+            snap = self._get_snapshot()
+            idx = snap.by_account.get(pan)
+            if idx is None:
+                return {"found": False}
+            r = snap.records[idx]
+            return {"found": True, "parcel_id": pan, "county": maryland.COUNTIES[county_slug]["short"],
+                    "address": r.get("address", ""), "city": r.get("city", ""),
+                    "subdivision_name": r.get("subdivision_name", ""),
+                    "lot": r.get("lot", ""), "block": r.get("block", ""),
+                    "section": r.get("section", ""), "acres": r.get("acres", "")}
+        if county_slug != "calvert" and self.hub is None:
+            return {"found": False}
+        d = self._directory_for(county_slug)
+        if not d.path.exists():
+            return {"found": False}
+        try:
+            with closing(_county_connect(d.path)) as conn:
+                row = conn.execute(
+                    "SELECT address, city, subdivision_name, parsed_lot, parsed_block, parsed_section, record "
+                    "FROM accounts WHERE account=? LIMIT 1", (pan,),
+                ).fetchone()
+                if not row:
+                    return {"found": False}
+                rec = json.loads(row[6]) if row[6] else {}
+                return {
+                    "found": True, "parcel_id": pan, "county": maryland.COUNTIES[county_slug]["short"],
+                    "address": row[0] or rec.get("address", ""),
+                    "city": row[1] or rec.get("city", ""),
+                    "subdivision_name": row[2] or rec.get("subdivision_name", ""),
+                    "lot": row[3] or rec.get("lot", ""),
+                    "block": row[4] or rec.get("block", ""),
+                    "section": row[5] or rec.get("section", ""),
+                    "acres": rec.get("acres", ""),
+                }
+        except (OSError, sqlite3.Error, ValueError):
+            return {"found": False}
+
+    def mvt_prewarm_status(self):
+        with self._mvt_warm_lock:
+            return dict(self._mvt_warm)
+
+    def start_mvt_prewarm(self, county_slug: str, zooms=(13, 14)):
+        """Pre-generate local z=13..14 MVT vector tiles for a downloaded county in the background."""
+        if self.directory.demo:
+            raise AppError("Vector tile pre-warm is disabled in the sample library.", 403)
+        if county_slug not in maryland.COUNTIES:
+            raise AppError("Unknown Maryland county.", 404)
+        if county_slug != "calvert" and self.hub is None:
+            raise AppError("Download this county's lot lines first.", 409)
+        d = self._directory_for(county_slug)
+        if not d.path.exists():
+            raise AppError("Download this county's lot lines first.", 409)
+        bounds = maryland.COUNTIES[county_slug]["bounds"]
+        coords = []
+        for z in zooms:
+            if z not in PARCEL_MVT_ZOOMS:
+                continue
+            x0, y0 = _latlon_to_tile(bounds["maxLat"], bounds["minLon"], z)
+            x1, y1 = _latlon_to_tile(bounds["minLat"], bounds["maxLon"], z)
+            for ty in range(min(y0, y1), max(y0, y1) + 1):
+                for tx in range(min(x0, x1), max(x0, x1) + 1):
+                    coords.append((z, tx, ty))
+        with self._mvt_warm_lock:
+            if self._mvt_warm["running"]:
+                raise AppError("A vector tile pre-warm is already running.", 409)
+            self._mvt_warm = {"running": True, "county": county_slug, "done": 0, "total": len(coords), "error": ""}
+
+        def _worker():
+            try:
+                for idx, (z, tx, ty) in enumerate(coords, 1):
+                    try:
+                        self.parcel_mvt_tile(z, tx, ty, cache_only=False)
+                    except AppError:
+                        pass
+                    if idx % 4 == 0 or idx == len(coords):
+                        with self._mvt_warm_lock:
+                            self._mvt_warm["done"] = idx
+            except Exception as exc:
+                with self._mvt_warm_lock:
+                    self._mvt_warm["error"] = str(exc)[:200]
+            finally:
+                with self._mvt_warm_lock:
+                    self._mvt_warm["running"] = False
+
+        threading.Thread(target=_worker, name=f"mvt-warm-{county_slug}", daemon=True).start()
+        return self.mvt_prewarm_status()
 
     def _local_polygon_db_stamp(self) -> float:
         now = time.monotonic()
@@ -1751,12 +1859,12 @@ class MapService:
                 and min_lon - pad <= rec["lon"] <= max_lon + pad
             ]
             return mvt_encoder.encode_parcels_tile(items, z, x, y)
-        cache_path = self.tile_dir / "mvt" / "v3" / str(z) / str(x) / f"{y}.pbf"
+        cache_path = self.tile_dir / "mvt" / "v4" / str(z) / str(x) / f"{y}.pbf"
         db_stamp = self._local_polygon_db_stamp()
         try:
             if cache_path.exists():
                 st = cache_path.stat()
-                if cache_only or st.st_mtime >= db_stamp:
+                if st.st_mtime >= db_stamp and self._usable(cache_path,cache_only):
                     self._touch(cache_path)
                     return cache_path.read_bytes()
         except OSError:
@@ -1766,7 +1874,7 @@ class MapService:
             try:
                 if cache_path.exists():
                     st = cache_path.stat()
-                    if cache_only or st.st_mtime >= db_stamp:
+                    if st.st_mtime >= db_stamp and self._usable(cache_path,cache_only):
                         self._touch(cache_path)
                         return cache_path.read_bytes()
             except OSError:
@@ -1845,8 +1953,8 @@ class MapService:
                     for account, blob, area in rows:
                         if best_area is not None and area >= best_area:
                             break
-                        rings = json.loads(zlib.decompress(blob).decode("ascii"))
-                        if any(_ring_contains(lon, lat, ring) for ring in rings if len(ring) >= 3):
+                        parts = _parcel_parts(blob)
+                        if _parcel_contains(lon,lat,parts):
                             best = (slug, account)
                             best_area = area
                             break
@@ -1870,8 +1978,7 @@ class MapService:
                     info_row = conn.execute("SELECT refreshed FROM polygon_info LIMIT 1").fetchone()
                     if info_row and info_row[0]:
                         saved_at = info_row[0][:10]
-                rings = json.loads(zlib.decompress(row[0]).decode("ascii"))
-                return {"id": pan, "county": slug, "g": rings, "source": "local", "saved_at": saved_at,
+                return {"id":pan,"county":slug,**_parcel_parts(row[0]),"source": "local", "saved_at": saved_at,
                         "tax_map": "", "grid": "", "parcel_no": ""}
         except (OSError, sqlite3.Error, ValueError, zlib.error):
             return None
@@ -1899,7 +2006,7 @@ class MapService:
         local_items, covered, uncovered = self._local_polygons_for_bbox(min_lon, max_lon, min_lat, max_lat)
         if covered and not uncovered:
             return local_items
-        cache_path = self.tile_dir / "parcels" / "v2" / str(z) / str(x) / f"{y}.json"
+        cache_path = self.tile_dir / "parcels" / "v3" / str(z) / str(x) / f"{y}.json"
         if self._usable(cache_path, cache_only):
             try:
                 data = json.loads(cache_path.read_text("utf8"))
@@ -1944,7 +2051,7 @@ class MapService:
         local_shape = self._local_polygon_shape(slug, pan)
         if local_shape is not None:
             return local_shape
-        cache_path = self.tile_dir / "shapes" / f"{slug}-{re.sub(r'[^0-9A-Za-z-]', '', pan)}.json"
+        cache_path = self.tile_dir / "shapes" / "v2" / f"{slug}-{re.sub(r'[^0-9A-Za-z-]', '', pan)}.json"
         if self._usable(cache_path, cache_only):
             try:
                 data = json.loads(cache_path.read_text("utf8"))
@@ -2305,6 +2412,9 @@ class MapService:
         for s, snap in available:
             rec, dist = snap.nearest(lat, lon, best_dist)
             if rec is not None and dist <= best_dist:
+                shape = self._local_polygon_shape(s,rec["parcel_id"])
+                if shape and shape.get("h") and any(_ring_contains(lon,lat,shape["g"][i]) for i in shape["h"]):
+                    continue
                 best_dist = dist
                 best_rec = rec
                 best_slug = s

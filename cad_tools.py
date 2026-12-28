@@ -245,6 +245,62 @@ def detail(db, doc):
                 available=not row["missing"] and row["state"] not in ("disabled", "offline", "error"))
 
 
+def dependencies(db, params=None):
+    """Report Xref and resource dependency warnings across inspected drawings (catalog only)."""
+    params = params or {}
+    only_warnings = params.get("warnings_only") == "1"
+    with db.connection() as conn:
+        rows = conn.execute("""
+            SELECT cr.document_id, cr.version_id, cr.checked_at, cr.report,
+                   d.title, d.project_number, d.property_id,
+                   v.filename, v.storage, v.location
+            FROM cad_reports cr
+            JOIN documents d ON d.id=cr.document_id
+            JOIN versions v ON v.id=cr.version_id
+            LEFT JOIN source_files sf ON sf.version_id=v.id
+            LEFT JOIN sources src ON src.id=sf.source_id
+            WHERE coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'
+            ORDER BY cr.checked_at DESC, cr.document_id DESC
+        """).fetchall()
+        items = []
+        inspected = len(rows)
+        warnings = 0
+        missing_total = 0
+        for row in rows:
+            report = json.loads(row["report"])
+            refs = report.get("references") or []
+            resolve(conn, dict(row), refs)
+            bad = [r for r in refs if r.get("state") in ("missing", "unavailable", "unverified")]
+            missing_refs = [r for r in refs if r.get("state") == "missing"]
+            shortcuts = report.get("shortcuts") or []
+            has_warning = bool(bad)
+            if has_warning:
+                warnings += 1
+            missing_total += len(missing_refs)
+            if only_warnings and not has_warning:
+                continue
+            items.append({
+                "document_id": row["document_id"],
+                "title": row["title"],
+                "filename": row["filename"],
+                "project_number": row["project_number"],
+                "property_id": row["property_id"],
+                "checked_at": row["checked_at"],
+                "total_refs": len(refs),
+                "missing_refs": len(missing_refs),
+                "warning_refs": len(bad),
+                "shortcut_count": len(shortcuts),
+                "references": bad if only_warnings else refs,
+            })
+    return {
+        "inspected": inspected,
+        "healthy": inspected - warnings,
+        "warnings": warnings,
+        "missing_references": missing_total,
+        "items": items[:200],
+    }
+
+
 def sample(db):
     with _slot():
         folder = db.data_dir.parent / "Sample drawing"

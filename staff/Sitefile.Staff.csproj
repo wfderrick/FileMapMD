@@ -6,6 +6,7 @@
     <AspNetCoreHostingModel>InProcess</AspNetCoreHostingModel>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="jurisdictions.json" LogicalName="Sitefile.jurisdictions.json"/>
     <PackageReference Include="Npgsql" Version="10.0.4" />
     <Content Include="../static/logo.svg" Link="wwwroot/logo.svg" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../static/map.svg" Link="wwwroot/map.svg" CopyToOutputDirectory="PreserveNewest"/>

@@ -105,6 +105,12 @@
               <label>Document date from<input type="date" id="from"></label>
               <label>Through<input type="date" id="to"></label>
               <label>Project number<input id="project_number" placeholder="Exact number" maxlength="120"></label>
+              <label>Subdivision<input id="subdivision" placeholder="Subdivision name" maxlength="120"></label>
+              <label>Lot<input id="lot" placeholder="Lot number" maxlength="40"></label>
+              <label>Indexed text<select id="has_text" aria-label="Indexed text">
+                <option value="">Any file</option><option value="1">Has PDF or CAD text</option>
+                <option value="pdf">Has PDF text</option><option value="cad">Has CAD report</option>
+              </select></label>
               <label class="check"><input id="unassigned" type="checkbox">Unassigned only</label>
             </div>
           </section>

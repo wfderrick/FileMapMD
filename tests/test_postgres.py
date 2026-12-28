@@ -51,6 +51,20 @@ class PostgresTests(unittest.TestCase):
         with psycopg.connect(self.dsn) as conn:
             conn.execute(f'DROP SCHEMA "{self.schema}" CASCADE')
 
+    def test_phase13_groups_and_reversal(self):
+        from io import BytesIO
+        import matching
+        doc = self.db.add_document(BytesIO(b"a"),1,"plan.dxf",{})
+        prop = self.db.create_property({"address":"17 Hill Street"})
+        with self.db.connection(write=True) as conn:
+            conn.execute("UPDATE versions SET storage='link', mtime_ns=1, location=?, source_key='13' WHERE id=?",
+                         (r"\\srv\share\plan.dxf",doc["version_id"]))
+        group, = matching.unassigned_groups(self.db,{})["items"]
+        match = matching.assign_group(self.db,None,"folder",group["group_key"],
+                                      property_id=prop["id"],preview=group["preview"])
+        matching.undo_batch(self.db,match["batch"])
+        self.assertIsNone(self.db.get_document(doc["id"])["property_id"])
+
     def load(self):
         return migrate(self.data, self.dsn, schema=self.schema)
 

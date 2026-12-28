@@ -1,8 +1,29 @@
 """Suggest links from path metadata. Only an explicit review changes a property."""
 from collections import defaultdict
 import re
+import hashlib
+import json
+import getpass
+import uuid
+import threading
+from contextlib import nullcontext
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS county_scan (
+    singleton INTEGER PRIMARY KEY, upper_id INTEGER NOT NULL, cursor_id INTEGER NOT NULL,
+    remaining INTEGER NOT NULL, signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS link_changes (
+    id INTEGER PRIMARY KEY, batch TEXT NOT NULL, document_id INTEGER NOT NULL,
+    old_property INTEGER, new_property INTEGER, old_project TEXT NOT NULL,
+    reason TEXT NOT NULL, operator_name TEXT NOT NULL, changed_at TEXT NOT NULL, reversed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS changes_by_batch ON link_changes(batch, id);
+CREATE INDEX IF NOT EXISTS changes_by_doc ON link_changes(document_id, id);
+CREATE TABLE IF NOT EXISTS link_reports (
+    report_id TEXT PRIMARY KEY, document_id INTEGER NOT NULL, property_id INTEGER NOT NULL,
+    reporter TEXT NOT NULL, note TEXT NOT NULL, reported_at TEXT NOT NULL, resolved_at TEXT
+);
 CREATE TABLE IF NOT EXISTS matcher_revision (
     singleton INTEGER PRIMARY KEY, revision INTEGER NOT NULL
 );
@@ -37,7 +58,125 @@ CREATE TABLE IF NOT EXISTS match_settings (
     auto_assign_exact INTEGER NOT NULL DEFAULT 0,
     auto_assign_project INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'idle',
+    source_id INTEGER,
+    progress INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS bg_jobs_state ON background_jobs(kind, state, id);
+CREATE TABLE IF NOT EXISTS doc_groups (
+    document_id INTEGER PRIMARY KEY,
+    version_id INTEGER NOT NULL,
+    source_id INTEGER,
+    filename TEXT NOT NULL DEFAULT '',
+    folder_norm TEXT NOT NULL DEFAULT '',
+    folder_label TEXT NOT NULL DEFAULT '',
+    project_norm TEXT NOT NULL DEFAULT '',
+    project_label TEXT NOT NULL DEFAULT '',
+    eligible INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS dg_folder ON doc_groups(eligible, folder_norm, source_id);
+CREATE INDEX IF NOT EXISTS dg_project ON doc_groups(eligible, project_norm, source_id);
 """
+
+
+def record_job_start(db, kind, source_id=None, total=0, message=""):
+    from library import timestamp
+    now = timestamp()
+    with db.connection(write=True) as conn:
+        cur = conn.execute(
+            """INSERT INTO background_jobs(kind,state,source_id,progress,total,message,error,attempts,started_at,updated_at)
+               VALUES(?, 'running', ?, 0, ?, ?, '', 1, ?, ?)""",
+            (kind, source_id, int(total or 0), str(message)[:300], now, now),
+        )
+        return cur.lastrowid
+
+
+def record_job_finish(db, job_id, *, progress=0, total=0, message=""):
+    from library import timestamp
+    now = timestamp()
+    with db.connection(write=True) as conn:
+        conn.execute(
+            """UPDATE background_jobs SET state='done', progress=?, total=?, message=?, error='',
+               finished_at=?, updated_at=? WHERE id=?""",
+            (int(progress or 0), int(total or 0), str(message)[:300], now, now, job_id),
+        )
+
+
+def record_job_failure(db, job_id, error):
+    from library import timestamp
+    now = timestamp()
+    with db.connection(write=True) as conn:
+        conn.execute(
+            """UPDATE background_jobs SET state='failed', error=?, finished_at=?, updated_at=? WHERE id=?""",
+            (str(error)[:500], now, now, job_id),
+        )
+
+
+def list_jobs(db, limit=30):
+    with db.connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM background_jobs ORDER BY id DESC LIMIT ?", (max(1, min(200, int(limit))),)
+        ).fetchall()
+        failed = conn.execute("SELECT count(*) FROM background_jobs WHERE state='failed'").fetchone()[0]
+        running = conn.execute("SELECT count(*) FROM background_jobs WHERE state='running'").fetchone()[0]
+    return {"items": [dict(r) for r in rows], "failed": failed, "running": running}
+
+
+def cancel_job(db, job_id):
+    from library import AppError, positive, timestamp
+    jid = positive(job_id, "job")
+    with db.connection(write=True) as conn:
+        cur = conn.execute(
+            "UPDATE background_jobs SET state='cancelled', finished_at=?, updated_at=? WHERE id=? AND state IN ('running','queued') RETURNING id",
+            (timestamp(), timestamp(), jid),
+        )
+        if not cur.fetchone():
+            raise AppError("This job is not running.", 409)
+    return {"id": jid, "state": "cancelled"}
+
+
+def retry_job(db, hub, job_id):
+    from library import AppError, positive
+    jid = positive(job_id, "job")
+    with db.connection() as conn:
+        row = conn.execute("SELECT * FROM background_jobs WHERE id=?", (jid,)).fetchone()
+    if not row:
+        raise AppError("Job not found.", 404)
+    kind = row["kind"]
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE background_jobs SET state='dismissed' WHERE id=?", (jid,))
+    if kind == "county_scan":
+        new_id = record_job_start(db, kind, source_id=row["source_id"], message="Retry county scan")
+        try:
+            res = suggest_from_counties(db, hub, limit=500)
+            record_job_finish(db, new_id, progress=res["scanned"], total=res["scanned"] + res["remaining"],
+                              message=f"Found {res['found']} suggestions")
+            return {"job_id": new_id, "kind": kind, **res}
+        except Exception as exc:
+            record_job_failure(db, new_id, exc)
+            raise
+    if kind == "ajera_match":
+        import ajera
+        new_id = record_job_start(db, kind, source_id=row["source_id"], message="Retry Ajera folder match")
+        try:
+            res = ajera.match_folders(db)
+            record_job_finish(db, new_id, progress=res["folders"], total=res["folders"],
+                              message=f"Linked {res['auto_linked']} folders")
+            return {"job_id": new_id, "kind": kind, **res}
+        except Exception as exc:
+            record_job_failure(db, new_id, exc)
+            raise
+    raise AppError(f"Unsupported job kind: {kind}")
 
 _ABBREV = {
     "avenue": "ave", "boulevard": "blvd", "circle": "cir", "court": "ct",
@@ -89,6 +228,264 @@ def invalidate(conn):
 def revision(conn):
     row = conn.execute("SELECT revision FROM matcher_revision WHERE singleton=1").fetchone()
     return row[0] if row else 0
+
+
+def record_link(conn, doc_id, old, new, project, reason, now, batch=None):
+    batch = batch or uuid.uuid4().hex
+    conn.execute("""INSERT INTO link_changes
+        (batch,document_id,old_property,new_property,old_project,reason,operator_name,changed_at)
+        VALUES(?,?,?,?,?,?,?,?)""",
+        (batch, doc_id, old, new, project, reason, getpass.getuser(), now))
+    return batch
+
+
+def sync_doc_group(conn, doc_id):
+    """Incrementally maintain the indexed doc_groups row for one document."""
+    row = conn.execute("""
+        SELECT d.id, d.property_id, d.project_number, v.id AS version_id, v.filename,
+               v.location, v.storage, sf.source_id, coalesce(sf.missing,0) AS missing,
+               coalesce(src.state,'') AS src_state
+        FROM documents d
+        LEFT JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+        LEFT JOIN source_files sf ON sf.version_id=v.id
+        LEFT JOIN sources src ON src.id=sf.source_id
+        WHERE d.id=?""", (doc_id,)).fetchone()
+    if not row or row["version_id"] is None:
+        conn.execute("DELETE FROM doc_groups WHERE document_id=?", (doc_id,))
+        return
+    eligible = int(
+        row["property_id"] is None
+        and row["storage"] == "link"
+        and row["missing"] == 0
+        and row["src_state"] != "disabled"
+    )
+    folder_label = _parent_folder(row["location"] or "")
+    folder_norm = folder_label.replace("\\", "/").casefold()
+    project_label = (row["project_number"] or "").strip()
+    project_norm = project_label.casefold()
+    conn.execute("""
+        INSERT INTO doc_groups(document_id,version_id,source_id,filename,folder_norm,folder_label,
+                               project_norm,project_label,eligible)
+        VALUES(?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(document_id) DO UPDATE SET
+          version_id=excluded.version_id, source_id=excluded.source_id, filename=excluded.filename,
+          folder_norm=excluded.folder_norm, folder_label=excluded.folder_label,
+          project_norm=excluded.project_norm, project_label=excluded.project_label,
+          eligible=excluded.eligible""",
+        (row["id"], row["version_id"], row["source_id"], row["filename"] or "",
+         folder_norm, folder_label, project_norm, project_label, eligible),
+    )
+
+
+def mark_versions_ineligible(conn, version_ids):
+    if not version_ids:
+        return
+    from library import batches
+    for batch in batches(list(version_ids)):
+        marks = ",".join("?" for _ in batch)
+        conn.execute(f"UPDATE doc_groups SET eligible=0 WHERE version_id IN ({marks})", batch)
+
+
+def rebuild_doc_groups(conn):
+    """Populate or rebuild doc_groups in bounded batches for legacy catalogs."""
+    conn.execute("DELETE FROM doc_groups")
+    last = 0
+    while True:
+        rows = conn.execute("""
+            SELECT d.id, d.property_id, d.project_number, v.id AS version_id, v.filename,
+                   v.location, v.storage, sf.source_id, coalesce(sf.missing,0) AS missing,
+                   coalesce(src.state,'') AS src_state
+            FROM documents d
+            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+            LEFT JOIN source_files sf ON sf.version_id=v.id
+            LEFT JOIN sources src ON src.id=sf.source_id
+            WHERE d.id>? ORDER BY d.id LIMIT 1000""", (last,)).fetchall()
+        if not rows:
+            break
+        last = rows[-1]["id"]
+        payload = []
+        for row in rows:
+            eligible = int(
+                row["property_id"] is None
+                and row["storage"] == "link"
+                and row["missing"] == 0
+                and row["src_state"] != "disabled"
+            )
+            folder_label = _parent_folder(row["location"] or "")
+            folder_norm = folder_label.replace("\\", "/").casefold()
+            project_label = (row["project_number"] or "").strip()
+            project_norm = project_label.casefold()
+            payload.append((row["id"], row["version_id"], row["source_id"], row["filename"] or "",
+                            folder_norm, folder_label, project_norm, project_label, eligible))
+        conn.executemany("""
+            INSERT INTO doc_groups(document_id,version_id,source_id,filename,folder_norm,folder_label,
+                                   project_norm,project_label,eligible)
+            VALUES(?,?,?,?,?,?,?,?,?)""", payload)
+
+
+def group_index_status(db):
+    """Report indexed doc_groups coverage and drift against total documents."""
+    with db.connection() as conn:
+        total_docs = conn.execute("SELECT count(*) FROM documents").fetchone()[0]
+        indexed_rows = conn.execute("SELECT count(*) FROM doc_groups").fetchone()[0]
+        eligible_rows = conn.execute("SELECT count(*) FROM doc_groups WHERE eligible=1").fetchone()[0]
+        folder_groups = conn.execute("SELECT count(DISTINCT folder_norm) FROM doc_groups WHERE eligible=1 AND folder_norm<>''").fetchone()[0]
+        project_groups = conn.execute("SELECT count(DISTINCT project_norm) FROM doc_groups WHERE eligible=1 AND project_norm<>''").fetchone()[0]
+    return {
+        "total_docs": total_docs,
+        "indexed_rows": indexed_rows,
+        "eligible_rows": eligible_rows,
+        "folder_groups": folder_groups,
+        "project_groups": project_groups,
+        "drift": abs(total_docs - indexed_rows),
+    }
+
+
+def rebuild_groups(db):
+    with db.connection(write=True) as conn:
+        rebuild_doc_groups(conn)
+    return group_index_status(db)
+
+
+def _ensure_doc_groups(conn):
+    if conn.execute("SELECT 1 FROM doc_groups LIMIT 1").fetchone() is not None:
+        return
+    if conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is not None:
+        rebuild_doc_groups(conn)
+
+
+def assignment_history(db, params=None):
+    """Search and paginate assignment history beyond the recent 15-batch cap."""
+    from library import clean, paged
+    params = params or {}
+    clauses = []
+    args = []
+    if params.get("include_reversed") != "1":
+        clauses.append("c.reversed_at IS NULL")
+    operator = clean(params.get("operator", ""), 120).strip()
+    if operator:
+        clauses.append("lower(c.operator_name)=lower(?)")
+        args.append(operator)
+    text = clean(params.get("q", ""), 160).lower()
+    if text:
+        like = f"%{text}%"
+        clauses.append("(lower(c.reason) LIKE ? OR lower(c.operator_name) LIKE ? OR lower(c.batch) LIKE ? "
+                       "OR EXISTS(SELECT 1 FROM documents d WHERE d.id=c.document_id AND lower(d.title) LIKE ?))")
+        args.extend([like] * 4)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    try:
+        page = max(1, int(params.get("page", 1) or 1))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        limit = max(1, min(100, int(params.get("limit", 25) or 25)))
+    except (TypeError, ValueError):
+        limit = 25
+    with db.connection() as conn:
+        total = conn.execute(f"SELECT count(DISTINCT c.batch) FROM link_changes c {where}", args).fetchone()[0]
+        rows = conn.execute(f"""
+            SELECT c.batch, count(*) AS files, max(c.id) AS latest, min(c.reason) AS reason,
+                   max(c.operator_name) AS operator_name, max(c.changed_at) AS changed_at,
+                   max(c.reversed_at) AS reversed_at
+            FROM link_changes c {where}
+            GROUP BY c.batch ORDER BY latest DESC LIMIT ? OFFSET ?""",
+            [*args, limit, (page - 1) * limit]).fetchall()
+        operators = [r[0] for r in conn.execute(
+            "SELECT DISTINCT operator_name FROM link_changes WHERE operator_name<>'' ORDER BY operator_name"
+        )]
+    return {"page": page, "limit": limit, "total": total,
+            "items": [dict(r) for r in rows], "operators": operators}
+
+
+def link_review(db):
+    with db.connection() as conn:
+        reports = conn.execute("""SELECT r.report_id, r.document_id, r.note, r.reported_at,
+            d.title, p.address, p.parcel_id, r.property_id, d.property_id AS current_property,
+            (SELECT reason FROM link_changes c WHERE c.document_id=d.id AND c.new_property=r.property_id
+             ORDER BY c.id DESC LIMIT 1) AS reason
+            FROM link_reports r JOIN documents d ON d.id=r.document_id
+            JOIN properties p ON p.id=r.property_id WHERE r.resolved_at IS NULL
+            ORDER BY r.reported_at LIMIT 50""").fetchall()
+        history = conn.execute("""SELECT batch, count(*) AS files, max(id) AS latest, min(reason) AS reason,
+            max(operator_name) AS operator_name, max(changed_at) AS changed_at
+            FROM link_changes WHERE reversed_at IS NULL GROUP BY batch ORDER BY latest DESC LIMIT 15""")
+        page = conn.execute("SELECT remaining FROM county_scan WHERE singleton=1").fetchone()
+        failed_jobs = conn.execute("SELECT count(*) FROM background_jobs WHERE state='failed'").fetchone()[0]
+        running_jobs = conn.execute("SELECT count(*) FROM background_jobs WHERE state='running'").fetchone()[0]
+        return {"reports": [dict(r) for r in reports], "history": [dict(r) for r in history],
+                "remaining": page[0] if page else 0,
+                "failed_jobs": failed_jobs, "running_jobs": running_jobs}
+
+
+def resolve_report(db, report):
+    from library import AppError, timestamp
+    with db.connection(write=True) as conn:
+        if not conn.execute("""UPDATE link_reports SET resolved_at=? WHERE report_id=?
+                AND resolved_at IS NULL RETURNING report_id""",(timestamp(),report)).fetchone():
+            raise AppError("This report has already been resolved.",409)
+    return {"resolved": True}
+
+
+def undo_batch(db, batch):
+    """Restore only unchanged links. A later manual edit always wins."""
+    from library import AppError, timestamp
+    now = timestamp()
+    with db.connection(write=True) as conn:
+        rows = conn.execute("SELECT * FROM link_changes WHERE batch=? AND reversed_at IS NULL", (batch,)).fetchall()
+        if not rows:
+            raise AppError("This batch is no longer available.",409)
+        for row in rows:
+            doc = row["document_id"]
+            restored = conn.execute("""UPDATE documents SET property_id=?,project_number=?,updated_at=?
+                WHERE id=? AND coalesce(property_id,0)=coalesce(?,0) AND updated_at=? RETURNING id""",
+                (row["old_property"],row["old_project"],now,doc,row["new_property"],row["changed_at"])).fetchone()
+            if not restored:
+                raise AppError("A document has changed since this batch. No links were reversed.",409)
+            db._index(conn,doc)
+        conn.execute("UPDATE link_changes SET reversed_at=? WHERE batch=?", (now,batch))
+        invalidate(conn)
+    return {"count":len(rows)}
+
+
+def _protected(conn, doc_id, holds=None):
+    last = conn.execute("""SELECT new_property,reversed_at FROM link_changes
+        WHERE document_id=? ORDER BY id DESC LIMIT 1""", (doc_id,)).fetchone()
+    if last and (last[0] is None or last[1] is not None):
+        return True
+    try:
+        import ajera
+        held = ajera.folder_hold_index(conn) if holds is None else holds
+        if held:
+            ver = conn.execute(
+                "SELECT location FROM versions WHERE document_id=? ORDER BY id DESC LIMIT 1",
+                (doc_id,),
+            ).fetchone()
+            if ver and ajera.is_location_held(conn, ver["location"], held):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _link(conn, db, doc_id, pid, reason, batch, project="", *, old=None, automatic=False):
+    """Apply a checked assignment and its audit entry in the same write transaction."""
+    from library import timestamp
+    row = conn.execute("SELECT property_id,project_number FROM documents WHERE id=?", (doc_id,)).fetchone()
+    if not row or row["property_id"] != old:
+        return False
+    if automatic and _protected(conn,doc_id):
+        return False
+    now = timestamp()
+    updated = conn.execute("""UPDATE documents SET property_id=?,project_number=?,updated_at=?
+        WHERE id=? AND coalesce(property_id,0)=coalesce(?,0) RETURNING id""",
+        (pid,row["project_number"] or project,now,doc_id,old)).fetchone()
+    if not updated:
+        return False
+    record_link(conn,doc_id,old,pid,row["project_number"],reason,now,batch)
+    for table in ("match_candidates","county_match_candidates"):
+        conn.execute(f"DELETE FROM {table} WHERE document_id=? AND decision='pending'",(doc_id,))
+    db._index(conn,doc_id)
+    return True
 
 
 class Matcher:
@@ -323,6 +720,7 @@ def decide_many(db, items, action):
         now = timestamp()
         if action == "accept":
             invalidate(conn)
+        batch = uuid.uuid4().hex
         for doc_id, pid in pairs:
             saved = conn.execute("""UPDATE match_candidates SET decision=?
                 WHERE document_id=? AND property_id=? AND decision='pending' RETURNING document_id""",
@@ -330,19 +728,14 @@ def decide_many(db, items, action):
             if not saved.fetchone():
                 raise AppError("This suggestion has already been reviewed.", 409)
             if action == "accept":
-                changed = conn.execute("""UPDATE documents SET property_id=?,updated_at=?
-                    WHERE id=? AND property_id IS NULL RETURNING id""", (pid, now, doc_id))
-                if not changed.fetchone():
-                    raise AppError("This document already has a property.", 409)
-                conn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-                conn.execute("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-                db._index(conn, doc_id)
+                if not _link(conn,db,doc_id,pid,current[doc_id,pid]["reason"],batch):
+                    raise AppError("This document already has a property.",409)
     results = [{"document_id": doc, "property_id": pid, "decision": decision} for doc, pid in pairs]
     return {"count": len(results), "decision": decision, "items": results}
 
 
-_PAN_TOKEN = re.compile(r"(?<!\d)(\d{2})[- ](\d{6,8})(?!\d)")
-_MD_FULL_CODE = re.compile(r"(?<!\d)(02|05|09|17|19)[-\s]?(\d{2})[-\s]?(\d{6,8})(?!\d)")
+_PAN_TOKEN = re.compile(r"(?<![0-9A-Z])(\d{2})[- ]([0-9A-Z]{4,18})(?![0-9A-Z])", re.I)
+_MD_FULL_CODE = re.compile(r"(?<![0-9A-Z])(\d{2})[-\s]?(\d{2})[-\s]?([0-9A-Z]{4,18})(?![0-9A-Z])", re.I)
 _MAP_PARCEL_TOKEN = re.compile(
     r"\b(?:tax\s+)?map\s*[:#.]?\s*(\d{1,4})"
     r"(?:\s*,?\s*(?:grid|grd)\s*[:#.]?\s*(\d{1,4}))?"
@@ -457,31 +850,52 @@ def _record_meta(row):
     }
 
 
-def assign_document_to_parcel(db, hub, document_id, county_slug, account, extra=None):
-    """Auto-create/reuse the company property for a county parcel and assign a document to it."""
-    from library import AppError, positive, timestamp
+def assign_document_to_parcel(db, hub, document_id, county_slug, account, extra=None, *,
+                              connection=None, batch=None, reason="Map assignment", automatic=False):
+    from library import AppError, positive
     import maryland
     doc_id = positive(document_id, "document")
     if county_slug not in maryland.COUNTIES:
         raise AppError("Unknown Maryland county.")
-    prop = hub.get(county_slug).ensure_property(account, extra=extra)
-    with db.connection(write=True) as conn:
-        exists = conn.execute("SELECT id FROM documents WHERE id=?", (doc_id,)).fetchone()
-        if not exists:
-            raise AppError("Document not found.", 404)
-        now = timestamp()
-        conn.execute("UPDATE documents SET property_id=?, updated_at=? WHERE id=?", (prop["id"], now, doc_id))
-        conn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-        conn.execute("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
+    with (nullcontext(connection) if connection is not None else db.connection(write=True)) as conn:
+        prop = hub.get(county_slug).ensure_property(account, extra=extra, connection=conn)
+        old = (extra or {}).get("previous_property")
+        if not _link(conn, db, doc_id, prop["id"], reason, batch, old=old, automatic=automatic):
+            raise AppError("This file has changed. Refresh before assigning.", 409)
         invalidate(conn)
-        db._index(conn, doc_id)
     return {"document_id": doc_id, "property": prop}
 
 
+def _conflicting_plat(doc, meta):
+    observed, known = _plat(dict(doc)), _plat(meta)
+    return any(a and b and a != b for a,b in zip(observed,known))
+
+
+_SCAN_LOCK = threading.Lock()
+_ELIGIBLE = """ FROM documents d
+    JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+    LEFT JOIN source_files sf ON sf.version_id=v.id
+    LEFT JOIN sources src ON src.id=sf.source_id
+    LEFT JOIN document_facts df ON df.document_id=d.id
+    WHERE d.property_id IS NULL AND v.storage='link' AND coalesce(sf.missing,0)=0
+      AND coalesce(src.state,'')<>'disabled' """
+
+
 def suggest_from_counties(db, hub, *, limit=500):
-    """Scan unassigned linked files against downloaded county directories using path, PDF/OCR, CAD, and plat clues."""
+    """Process one durable page. New files enter the next sweep."""
+    from library import AppError
+    if not _SCAN_LOCK.acquire(blocking=False):
+        raise AppError("A county scan is already in progress.",409)
+    try:
+        return _county_page(db,hub,max(1,min(2000,int(limit))))
+    finally:
+        _SCAN_LOCK.release()
+
+
+def _county_page(db,hub,limit):
     import sqlite3
     import maryland
+    from library import AppError
 
     settings = get_settings(db)
     auto_exact = settings["auto_assign_exact"]
@@ -506,63 +920,32 @@ def suggest_from_counties(db, hub, *, limit=500):
 
     try:
         with db.connection() as conn:
-            # Map project numbers that belong unambiguously to a single company property
-            project_props = defaultdict(set)
-            for row in conn.execute(
-                "SELECT DISTINCT lower(trim(project_number)), property_id FROM documents "
-                "WHERE property_id IS NOT NULL AND trim(project_number)<>''"
-            ):
-                project_props[row[0]].add(row[1])
-            unique_project_prop = {k: next(iter(v)) for k, v in project_props.items() if len(v) == 1}
-
-            docs = conn.execute("""
-                SELECT d.id, d.title, d.project_number, v.filename, v.location,
-                       coalesce(df.subdivision, '') AS subdivision,
-                       coalesce(df.lot, '') AS lot,
-                       coalesce(df.block, '') AS block,
-                       coalesce(df.section, '') AS section
-                FROM documents d
-                JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-                LEFT JOIN source_files sf ON sf.version_id=v.id
-                LEFT JOIN sources src ON src.id=sf.source_id
-                LEFT JOIN document_facts df ON df.document_id=d.id
-                WHERE d.property_id IS NULL
-                  AND v.storage='link'
-                  AND coalesce(sf.missing, 0)=0
-                  AND coalesce(src.state, '')<>'disabled'
-                ORDER BY d.id DESC
-                LIMIT ?
-            """, (max(1, min(2000, int(limit))),)).fetchall()
+            signature = json.dumps([settings,[(slug, c.execute("SELECT refreshed FROM info").fetchone()[0])
+                                              for slug,_,c in available]],sort_keys=True)
+            progress = conn.execute("SELECT * FROM county_scan WHERE singleton=1").fetchone()
+            if progress and progress["signature"] == signature and progress["remaining"]:
+                upper, cursor, remaining = (progress[k] for k in ("upper_id","cursor_id","remaining"))
+            else:
+                upper, remaining = conn.execute("SELECT coalesce(max(d.id),0),count(*)"+_ELIGIBLE).fetchone()
+                cursor = upper + 1
+            docs = conn.execute("""SELECT d.id,d.title,d.project_number,v.filename,v.location,
+                v.id AS version_id,d.updated_at,coalesce(df.subdivision,'') AS subdivision,
+                coalesce(df.lot,'') AS lot,coalesce(df.block,'') AS block,coalesce(df.section,'') AS section
+                """+_ELIGIBLE+" AND d.id<? ORDER BY d.id DESC LIMIT ?",(cursor,limit+1)).fetchall()
+            remaining = max(1,remaining-limit) if len(docs)>limit else 0
+            docs = docs[:limit]
             extra_texts = _doc_extra_texts(conn, [doc["id"] for doc in docs])
 
-        auto_assigned_project = 0
-        auto_assigned_exact = 0
+        batch = uuid.uuid4().hex
+        project_queue = []
+        auto_assigned_project = auto_assigned_exact = skipped = 0
         new_rows = []
         exact_queue = []
 
         for doc in docs:
             doc_id = doc["id"]
             proj_key = (doc["project_number"] or "").strip().lower()
-            # 0. Confirmed project-number propagation (opt-in auto-assign)
-            if auto_project and proj_key in unique_project_prop:
-                pid = unique_project_prop[proj_key]
-                from library import timestamp
-                with db.connection(write=True) as wconn:
-                    changed = wconn.execute(
-                        "UPDATE documents SET property_id=?, updated_at=? WHERE id=? AND property_id IS NULL RETURNING id",
-                        (pid, timestamp(), doc_id),
-                    ).fetchone()
-                    if changed:
-                        wconn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-                        wconn.execute("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-                        invalidate(wconn)
-                        db._index(wconn, doc_id)
-                        auto_assigned_project += 1
-                        continue
-
-            if not available:
-                continue
-
+            # Collect site evidence before considering any automatic assignment.
             sources = [("Path", f"{doc['location']} {doc['filename']} {doc['title']}")]
             sources.extend(extra_texts.get(doc_id) or ())
             candidates = {}  # (slug, pan) -> (meta_dict, clues_set, has_exact_full_code)
@@ -586,7 +969,7 @@ def suggest_from_counties(db, hub, *, limit=500):
                     if not slug_info:
                         continue
                     target_slug = slug_info[0]
-                    pan = f"{dist}-{num}"
+                    pan = maryland.normalize_county_account(target_slug,f"{dist}-{num}")
                     for slug, info, cconn in available:
                         if slug != target_slug:
                             continue
@@ -599,7 +982,7 @@ def suggest_from_counties(db, hub, *, limit=500):
 
                 # 2. Explicit district-account patterns (e.g. 01-100001)
                 for m in _PAN_TOKEN.finditer(text):
-                    pan = f"{m.group(1)}-{m.group(2)}"
+                    pan = f"{m.group(1)}-{m.group(2).upper()}"
                     for slug, info, cconn in available:
                         row = cconn.execute(
                             "SELECT account,address,city,subdivision_name,parsed_lot,parsed_block,parsed_section,record "
@@ -665,7 +1048,7 @@ def suggest_from_counties(db, hub, *, limit=500):
             lot = (doc["lot"] or "").strip()
             blk = (doc["block"] or "").strip()
             sec = (doc["section"] or "").strip()
-            if sub and lot and not candidates:
+            if sub and lot:
                 terms = maryland._terms(f"{sub} lot {lot}")
                 if terms:
                     doc_plat = _plat({"subdivision": sub, "lot": lot, "block": blk, "section": sec})
@@ -717,18 +1100,23 @@ def suggest_from_counties(db, hub, *, limit=500):
                                     continue
                                 add_hit(slug, row, f"Address {row[1]}{tag}")
 
+            if not candidates and auto_project and proj_key:
+                project_queue.append((doc,proj_key))
             if not candidates or len(candidates) > 4:
                 continue
 
             if len(candidates) == 1 and auto_exact:
                 (only_slug, only_pan), (_, _, has_exact) = next(iter(candidates.items()))
-                if has_exact:
+                if has_exact and not _conflicting_plat(doc,next(iter(candidates.values()))[0]):
                     exact_queue.append((doc_id, only_slug, only_pan))
                     continue
 
             for (slug, pan), (meta, clues, has_exact) in candidates.items():
                 reason = " · ".join(sorted(clues)) + f" · {maryland.COUNTIES[slug]['short']} public record"
-                if len(candidates) > 1:
+                if _conflicting_plat(doc,meta):
+                    confidence = "Review"
+                    reason += " · Site details conflict with the file"
+                elif len(candidates) > 1:
                     confidence = "Review"
                     reason += " · Multiple counties/lots match"
                 elif has_exact or any(
@@ -746,30 +1134,55 @@ def suggest_from_counties(db, hub, *, limit=500):
                 ))
 
         found = 0
-        if new_rows:
-            with db.connection(write=True) as conn:
-                for row in new_rows:
-                    cur = conn.execute("""
-                        INSERT INTO county_match_candidates
-                            (document_id,county_slug,parcel_id,address,city,subdivision,lot,block,section,reason,confidence)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                        ON CONFLICT(document_id,county_slug,parcel_id) DO UPDATE SET
-                            address=excluded.address, city=excluded.city, subdivision=excluded.subdivision,
-                            lot=excluded.lot, block=excluded.block, section=excluded.section,
-                            reason=excluded.reason, confidence=excluded.confidence
-                        WHERE county_match_candidates.decision='pending'
-                    """, row)
-                    found += cur.rowcount
-
-        for doc_id, slug, pan in exact_queue:
-            try:
-                assign_document_to_parcel(db, hub, doc_id, slug, pan)
-                auto_assigned_exact += 1
-            except Exception:
-                continue
-
+        with db.connection(write=True) as conn:
+            latest = conn.execute("SELECT * FROM county_scan WHERE singleton=1").fetchone()
+            if (tuple(latest) if latest else None) != (tuple(progress) if progress else None):
+                raise AppError("Another operator advanced this scan. Resume from the latest page.",409)
+            current = {}
+            if docs:
+                ids = [d["id"] for d in docs]
+                rows = conn.execute("SELECT d.id,v.id,d.updated_at"+_ELIGIBLE+
+                    " AND d.id IN ("+",".join("?" for _ in ids)+")",ids)
+                versions = {i:(v,t) for i,v,t in rows}
+                current = {d["id"]:d for d in docs if versions.get(d["id"])==(d["version_id"],d["updated_at"])}
+                skipped = len(docs)-len(current)
+                conn.executemany("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'",
+                                 [(i,) for i in current])
+            for row in new_rows:
+                if row[0] in current:
+                    found += conn.execute("""INSERT INTO county_match_candidates
+                        (document_id,county_slug,parcel_id,address,city,subdivision,lot,block,section,reason,confidence)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(document_id,county_slug,parcel_id) DO NOTHING
+                        RETURNING document_id""",row).fetchone() is not None
+            import ajera
+            holds = ajera.folder_hold_index(conn)
+            for doc_id, slug, pan in exact_queue:
+                if doc_id not in current or _protected(conn, doc_id, holds) or conn.execute("""SELECT 1 FROM county_match_candidates
+                        WHERE document_id=? AND county_slug=? AND parcel_id=? AND decision='dismissed'""",
+                        (doc_id, slug, pan)).fetchone():
+                    continue
+                try:
+                    assign_document_to_parcel(db, hub, doc_id, slug, pan, connection=conn, batch=batch,
+                                              reason=f"Exact account {slug} {pan}", automatic=True)
+                    auto_assigned_exact += 1
+                except AppError:
+                    continue
+            for doc, key in project_queue:
+                if doc["id"] not in current or _protected(conn, doc["id"], holds):
+                    continue
+                props = conn.execute("""SELECT DISTINCT p.id,p.subdivision,p.lot,p.block,p.section
+                    FROM documents d JOIN properties p ON p.id=d.property_id
+                    WHERE lower(trim(d.project_number))=? LIMIT 2""", (key,)).fetchall()
+                if len(props) == 1 and not _conflicting_plat(doc, dict(props[0])):
+                    auto_assigned_project += int(_link(conn, db, doc["id"], props[0]["id"], "Project " + key, batch, automatic=True))
+            if auto_assigned_project:
+                invalidate(conn)
+            conn.execute("""INSERT INTO county_scan(singleton,upper_id,cursor_id,remaining,signature)
+                VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET upper_id=excluded.upper_id,
+                cursor_id=excluded.cursor_id,remaining=excluded.remaining,signature=excluded.signature""",
+                (upper,docs[-1]["id"] if docs else 0,remaining,signature))
         return {
-            "scanned": len(docs),
+            "scanned": len(docs), "remaining": remaining, "skipped":skipped,
             "found": found,
             "auto_assigned": auto_assigned_exact + auto_assigned_project,
             "auto_assigned_exact": auto_assigned_exact,
@@ -781,7 +1194,7 @@ def suggest_from_counties(db, hub, *, limit=500):
             cconn.close()
 
 
-def county_queue(db, params):
+def county_queue(db, params, *, eligible_high=False, connection=None):
     from library import clean, paged, positive
     import maryland
     clauses = [
@@ -792,6 +1205,9 @@ def county_queue(db, params):
         "coalesce(src.state,'')<>'disabled'",
     ]
     args = []
+    if eligible_high:
+        clauses.extend(["cm.confidence='High'", """(SELECT count(*) FROM county_match_candidates x
+            WHERE x.document_id=cm.document_id AND x.decision='pending')=1"""])
     conf = clean(params.get("confidence", ""), 20)
     if conf in ("High", "Review"):
         clauses.append("cm.confidence=?")
@@ -810,12 +1226,12 @@ def county_queue(db, params):
         JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
         LEFT JOIN source_files sf ON sf.version_id=v.id
         LEFT JOIN sources src ON src.id=sf.source_id"""
-    with db.connection() as conn:
+    with (nullcontext(connection) if connection is not None else db.connection()) as conn:
         result = paged(
             conn, params,
             "cm.document_id,cm.county_slug,cm.parcel_id,cm.address,cm.city,cm.subdivision,"
             "cm.lot,cm.block,cm.section,cm.reason,cm.confidence,"
-            "d.title,v.filename,v.location AS source_path,sf.source_id,d.project_number",
+            "d.title,v.filename,v.location AS source_path,sf.source_id,d.project_number,v.id AS version_id",
             src, clauses, args, "cm.confidence,cm.document_id,cm.county_slug,cm.parcel_id",
         )
     for item in result["items"]:
@@ -843,59 +1259,59 @@ def decide_county(db, hub, document_id, county_slug, parcel_id, action):
             if not cur.fetchone():
                 raise AppError("This suggestion has already been reviewed.", 409)
         return {"document_id": doc_id, "county_slug": county_slug, "parcel_id": pan, "decision": "dismissed"}
-    res = assign_document_to_parcel(db, hub, doc_id, county_slug, pan)
     with db.connection(write=True) as conn:
-        conn.execute("""UPDATE county_match_candidates SET decision='accepted'
-            WHERE document_id=? AND county_slug=? AND parcel_id=?""", (doc_id, county_slug, pan))
-    return {"document_id": doc_id, "county_slug": county_slug, "parcel_id": pan,
-            "decision": "accepted", "property": res["property"]}
+        prop = _accept_county(db,hub,conn,doc_id,county_slug,pan,uuid.uuid4().hex)
+    return {"document_id":doc_id,"county_slug":county_slug,"parcel_id":pan,"decision":"accepted","property":prop}
+
+
+def _accept_county(db,hub,conn,doc_id,slug,pan,batch):
+    from library import AppError
+    if not conn.execute("SELECT 1"+_ELIGIBLE+" AND d.id=?",(doc_id,)).fetchone():
+        raise AppError("File is no longer eligible. Refresh Match review.",409)
+    row = conn.execute("""UPDATE county_match_candidates SET decision='accepted'
+        WHERE document_id=? AND county_slug=? AND parcel_id=? AND decision='pending' RETURNING reason""",
+        (doc_id,slug,pan)).fetchone()
+    if not row:
+        raise AppError("This suggestion has changed. Refresh Match review.",409)
+    return assign_document_to_parcel(db,hub,doc_id,slug,pan,connection=conn,batch=batch,reason=row[0])["property"]
 
 
 def decide_county_many(db, hub, items, action):
     from library import AppError, positive
-    if action not in ("accept", "dismiss"):
-        raise AppError("Choose accept or dismiss.")
-    if not isinstance(items, list) or not 1 <= len(items) <= 200:
-        raise AppError("Select between 1 and 200 county suggestions.")
-    if action == "accept":
-        doc_ids = [positive(it.get("document_id"), "document") for it in items if isinstance(it, dict)]
-        if len(set(doc_ids)) != len(doc_ids):
-            raise AppError("Select only one parcel per document.")
-    count = 0
-    for it in items:
-        if not isinstance(it, dict):
-            raise AppError("Invalid county suggestion.")
-        decide_county(db, hub, it.get("document_id"), it.get("county_slug"), it.get("parcel_id"), action)
-        count += 1
-    return {"count": count, "decision": "accepted" if action == "accept" else "dismissed"}
+    if action not in ("accept","dismiss") or not isinstance(items,list) or not 1<=len(items)<=200:
+        raise AppError("Choose up to 200 suggestions and a valid action.")
+    batch = uuid.uuid4().hex
+    with db.connection(write=True) as conn:
+        for it in items:
+            if not isinstance(it,dict):
+                raise AppError("Invalid county suggestion.")
+            key = (positive(it.get("document_id"),"document"), it.get("county_slug"), it.get("parcel_id"))
+            if action == "accept":
+                _accept_county(db,hub,conn,*key,batch)
+            elif not conn.execute("""UPDATE county_match_candidates SET decision='dismissed'
+                      WHERE document_id=? AND county_slug=? AND parcel_id=? AND decision='pending'
+                      RETURNING document_id""",key).fetchone():
+                raise AppError("Refresh the review queue.",409)
+    return {"count":len(items),"decision":"accepted" if action=="accept" else "dismissed"}
 
 
-def accept_high_county(db, hub):
-    """Assign all unambiguous High-confidence county suggestions in one click."""
-    with db.connection() as conn:
-        rows = conn.execute("""
-            SELECT cm.document_id, cm.county_slug, cm.parcel_id
-            FROM county_match_candidates cm
-            JOIN documents d ON d.id=cm.document_id
-            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-            LEFT JOIN source_files sf ON sf.version_id=v.id
-            LEFT JOIN sources src ON src.id=sf.source_id
-            WHERE cm.decision='pending' AND cm.confidence='High'
-              AND d.property_id IS NULL AND v.storage='link'
-              AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'
-              AND (SELECT count(*) FROM county_match_candidates x
-                   WHERE x.document_id=cm.document_id AND x.decision='pending') = 1
-            ORDER BY cm.document_id
-            LIMIT 200
-        """).fetchall()
-    assigned = 0
-    for doc_id, slug, pan in rows:
-        try:
-            decide_county(db, hub, doc_id, slug, pan, "accept")
-            assigned += 1
-        except Exception:
-            continue
-    return {"count": assigned}
+def high_preview(db,params,connection=None):
+    page = county_queue(db,{**params,"limit":100,"page":1},eligible_high=True,connection=connection)
+    items = page["items"]
+    token = hashlib.sha256(json.dumps(items,sort_keys=True).encode()).hexdigest()
+    return {"count":len(items),"total":page["total"],"preview":token,"items":items}
+
+
+def accept_high_county(db,hub,params=None,*,preview=None):
+    from library import AppError
+    batch = uuid.uuid4().hex
+    with db.connection(write=True) as conn:
+        page = high_preview(db,params or {},conn)
+        if preview is not None and page["preview"]!=preview:
+            raise AppError("The matching files changed. Review them again.",409)
+        for item in page["items"]:
+            _accept_county(db,hub,conn,item["document_id"],item["county_slug"],item["parcel_id"],batch)
+    return {"count":page["count"],"batch":batch}
 
 
 def _parent_folder(location: str) -> str:
@@ -909,106 +1325,144 @@ def _parent_folder(location: str) -> str:
     return sep.join(parts[:-1])
 
 
-def unassigned_groups(db, params):
-    """Group unassigned linked files by parent folder or project number for bulk assignment."""
-    from library import clean
-    mode = (params.get("mode") or "folder").strip().lower()
+def _group_detail(conn, mode, norm_key, params, *, need_ids=False):
+    from library import AppError, clean, positive
     if mode not in ("folder", "project"):
-        mode = "folder"
-    q = clean(params.get("q", ""), 160).lower()
-    limit = max(1, min(100, int(params.get("limit") or 25)))
-    with db.connection() as conn:
-        rows = conn.execute("""
-            SELECT d.id, d.title, d.project_number, v.filename, v.location
-            FROM documents d
-            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-            LEFT JOIN source_files sf ON sf.version_id=v.id
-            LEFT JOIN sources src ON src.id=sf.source_id
-            WHERE d.property_id IS NULL AND v.storage='link'
-              AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'
-            ORDER BY d.id DESC
-            LIMIT 5000
-        """).fetchall()
-        pending_folders = set()
-        for row in conn.execute("SELECT folder_path FROM folder_match_candidates WHERE decision='pending'"):
-            pending_folders.add(row[0].replace("/", "\\").lower())
-            pending_folders.add(row[0].replace("\\", "/").lower())
-    groups = {}
+        raise AppError("Choose folder or project.")
+    col = "project_norm" if mode == "project" else "folder_norm"
+    label_col = "project_label" if mode == "project" else "folder_label"
+    q = clean(params.get("q", ""), 160).casefold()
+    source = positive(params["source_id"], "source") if params.get("source_id") else None
+    rows = conn.execute(
+        f"SELECT document_id, version_id, source_id, filename, {label_col} AS label "
+        f"FROM doc_groups WHERE eligible=1 AND {col}=? ORDER BY document_id",
+        (norm_key,),
+    ).fetchall()
+    if not rows:
+        return None
+    count = total_count = 0
+    sample_files = []
+    preview = hashlib.sha256()
+    all_preview = hashlib.sha256()
+    ids = []
+    all_ids = []
+    label = rows[0]["label"]
     for row in rows:
-        if mode == "project":
-            key = (row["project_number"] or "").strip()
-            if not key:
-                continue
-            norm_key = key.lower()
-            label = key
-        else:
-            key = _parent_folder(row["location"])
-            if not key:
-                continue
-            if key.replace("/", "\\").lower() in pending_folders or key.replace("\\", "/").lower() in pending_folders:
-                continue
-            norm_key = key.lower()
-            label = key
-        if q and q not in norm_key and q not in (row["filename"] or "").lower():
+        identity = f"{row['document_id']}/{row['version_id']};".encode()
+        total_count += 1
+        all_preview.update(identity)
+        if need_ids:
+            all_ids.append(row["document_id"])
+        if source and row["source_id"] != source:
             continue
-        g = groups.get(norm_key)
-        if g is None:
-            g = {"group_key": key, "label": label, "count": 0, "sample_files": []}
-            groups[norm_key] = g
-        g["count"] += 1
-        if len(g["sample_files"]) < 3:
-            g["sample_files"].append(row["filename"] or row["title"])
-    items = sorted(groups.values(), key=lambda x: (-x["count"], x["label"].lower()))
-    return {"mode": mode, "total": len(items), "items": items[:limit]}
+        if q and q not in norm_key and q not in row["filename"].casefold():
+            continue
+        count += 1
+        preview.update(identity)
+        if need_ids:
+            ids.append(row["document_id"])
+        if len(sample_files) < 3:
+            sample_files.append(row["filename"])
+    if not count:
+        return None
+    return dict(
+        group_key=label, label=label, count=count, total_count=total_count,
+        sample_files=sample_files, preview=preview.hexdigest(),
+        all_preview=all_preview.hexdigest(), ids=ids, all_ids=all_ids,
+    )
 
 
-def assign_group(db, hub, mode, group_key, *, property_id=None, county_slug="", account=""):
-    """Assign every unassigned linked file in a folder or project in one click."""
-    from library import AppError, positive, timestamp
-    import maryland
-    mode = (mode or "folder").strip().lower()
-    key = (group_key or "").strip()
-    if mode not in ("folder", "project") or not key:
-        raise AppError("Choose a valid folder or project group.")
-    if property_id:
-        pid = positive(property_id, "property")
-        with db.connection() as conn:
-            prop = db._property(conn, pid)
-    else:
-        slug = (county_slug or "calvert").strip().lower()
-        if slug not in maryland.COUNTIES:
-            raise AppError("Unknown Maryland county.")
-        prop = hub.get(slug).ensure_property(account)
-        pid = prop["id"]
+def _groups(conn, mode, params, *, target=None):
+    """Indexed group lookup used by assign_group() and compatibility callers."""
+    _ensure_doc_groups(conn)
+    if target is not None:
+        norm = target.replace("\\", "/") if mode == "folder" else target
+        if mode == "folder":
+            pending = {r[0].replace("\\", "/").casefold() for r in conn.execute(
+                "SELECT folder_path FROM folder_match_candidates WHERE decision='pending'")}
+            if norm in pending:
+                return
+        g = _group_detail(conn, mode, norm, params, need_ids=True)
+        if g:
+            yield g
+        return
+    res = _unassigned_groups_query(conn, mode, params, limit=100, page=1)
+    for item in res["items"]:
+        yield item
 
+
+def _unassigned_groups_query(conn, mode, params, *, limit, page):
+    from library import AppError, clean, positive
+    if mode not in ("folder", "project"):
+        raise AppError("Choose folder or project.")
+    _ensure_doc_groups(conn)
+    col = "project_norm" if mode == "project" else "folder_norm"
+    clauses = ["eligible=1", f"{col}<>''"]
+    args = []
+    source = positive(params["source_id"], "source") if params.get("source_id") else None
+    if source:
+        clauses.append("source_id=?")
+        args.append(source)
+    q = clean(params.get("q", ""), 160).casefold()
+    if q:
+        like = f"%{q}%"
+        clauses.append(f"({col} LIKE ? OR lower(filename) LIKE ?)")
+        args.extend([like, like])
+    if mode == "folder":
+        pending = [r[0].replace("\\", "/").casefold() for r in conn.execute(
+            "SELECT folder_path FROM folder_match_candidates WHERE decision='pending'")]
+        if pending:
+            marks = ",".join("?" for _ in pending)
+            clauses.append(f"folder_norm NOT IN ({marks})")
+            args.extend(pending)
+    where = " AND ".join(clauses)
+    total = conn.execute(f"SELECT count(DISTINCT {col}) FROM doc_groups WHERE {where}", args).fetchone()[0]
+    offset = (page - 1) * limit
+    keys = conn.execute(
+        f"SELECT {col} AS k, count(*) AS c FROM doc_groups WHERE {where} "
+        f"GROUP BY {col} ORDER BY c DESC, k ASC LIMIT ? OFFSET ?",
+        [*args, limit, offset],
+    ).fetchall()
+    items = []
+    for row in keys:
+        g = _group_detail(conn, mode, row["k"], params, need_ids=False)
+        if g:
+            items.append(g)
+    return {"mode": mode, "page": page, "limit": limit, "total": total, "items": items}
+
+
+def unassigned_groups(db, params):
+    from library import positive
+    mode = "project" if params.get("mode") == "project" else "folder"
+    limit = min(100, positive(params.get("limit", 25), "limit"))
+    page = max(1, positive(params.get("page", 1), "page"))
     with db.connection() as conn:
-        rows = conn.execute("""
-            SELECT d.id, d.project_number, v.location
-            FROM documents d
-            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
-            LEFT JOIN source_files sf ON sf.version_id=v.id
-            LEFT JOIN sources src ON src.id=sf.source_id
-            WHERE d.property_id IS NULL AND v.storage='link'
-              AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'
-        """).fetchall()
-    target_lower = key.lower()
-    doc_ids = []
-    for row in rows:
-        if mode == "project":
-            if (row["project_number"] or "").strip().lower() == target_lower:
-                doc_ids.append(row["id"])
-        else:
-            if _parent_folder(row["location"]).lower() == target_lower:
-                doc_ids.append(row["id"])
-    if not doc_ids:
-        return {"count": 0, "property": prop}
-    now = timestamp()
+        return _unassigned_groups_query(conn, mode, params, limit=limit, page=page)
+
+
+def assign_group(db, hub, mode, group_key, *, property_id=None, county_slug="", account="",
+                 scope="matching",params=None,preview=None):
+    from library import AppError, positive
+    import maryland
+    key = (group_key or "").strip()
+    if mode not in ("folder","project") or scope not in ("all","matching") or not key:
+        raise AppError("Choose a valid folder or project group.")
+    batch = uuid.uuid4().hex
     with db.connection(write=True) as conn:
+        group = next(_groups(conn,mode,params or {},target=key.casefold()),None)
+        prefix = "all_" if scope=="all" else ""
+        if not group or (preview is not None and preview!=group[prefix+"preview"]):
+            raise AppError("The list of files changed. Refresh before assigning.",409)
+        ids = group[prefix+"ids"]
+        if property_id:
+            prop = db._property(conn,positive(property_id,"property"))
+        else:
+            slug = (county_slug or "calvert").strip().lower()
+            if slug not in maryland.COUNTIES:
+                raise AppError("Unknown Maryland county.")
+            prop = hub.get(slug).ensure_property(account,connection=conn)
+        for doc_id in ids:
+            if not _link(conn,db,doc_id,prop["id"],mode.title()+" assignment",batch):
+                raise AppError("File membership changed. Nothing assigned.",409)
         invalidate(conn)
-        for doc_id in doc_ids:
-            conn.execute("UPDATE documents SET property_id=?, updated_at=? WHERE id=? AND property_id IS NULL",
-                         (pid, now, doc_id))
-            conn.execute("DELETE FROM match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-            conn.execute("DELETE FROM county_match_candidates WHERE document_id=? AND decision='pending'", (doc_id,))
-            db._index(conn, doc_id)
-    return {"count": len(doc_ids), "property": prop}
+    return {"count":len(ids),"property":prop,"batch":batch}

@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 
-from ajera import inherit_document
+from ajera import folder_index, inherit_document
 from cad_tools import invalidate_missing as invalidate_missing_cad
 from catalog_folder import EXTENSIONS, IGNORED_NAMES, is_link
 from library import AppError, clean, positive, timestamp, validate_filename
@@ -258,12 +258,6 @@ class _Scan:
         _check_root(self.root)
         with self.db.connection() as conn:
             self.matcher = Matcher(conn)
-            try:
-                self.ajera_links = conn.execute(
-                    "SELECT folder_path, job_id, property_id FROM ajera_folder_links"
-                ).fetchall()
-            except Exception:
-                self.ajera_links = []
         self.walk(self.root)
         self.flush()
         _check_root(self.root)
@@ -342,12 +336,14 @@ class _Scan:
         with self.db.connection(write=True) as conn:
             self.guard(conn)
             ids, pdfs = [], {}
+            links = folder_index(conn)
             for path, info, relative in self.batch:
                 facts = inspect_path(path.name, path, relative, self.rules)
                 result, version, document = self.db.index_file(conn, path, info, facts=facts)
                 counts[result] += 1
                 self.matcher.suggest(conn, document, relative, facts)
-                inherit_document(conn, self.db, document, path, links=getattr(self, "ajera_links", None))
+                if result == "created":
+                    inherit_document(conn, self.db, document, path, links=links)
                 ids.append(version)
                 if path.suffix.lower() == ".pdf":
                     pdfs[version] = (document, result)
@@ -399,6 +395,8 @@ class _Scan:
                 self.guard(conn)
                 if missing:
                     conn.executemany("UPDATE source_files SET missing=1 WHERE version_id=?", missing)
+                    from matching import mark_versions_ineligible
+                    mark_versions_ineligible(conn, [m[0] for m in missing])
                     invalidate_missing(self.db, conn, missing)
                     invalidate_missing_cad(self.db, conn, missing)
                     conn.execute("UPDATE sources SET missing=missing+? WHERE id=?", (len(missing), self.sid))
@@ -413,20 +411,42 @@ class _Scan:
                 errors=?,error=?,current_path='' WHERE id=? AND owner=?""",
                 (state, timestamp(), due, self.errors, self.error, self.sid, self.token))
         if state == "idle":
+            import logging
+            log = logging.getLogger("filemapmd.indexer")
             try:
                 import maryland
                 import matching
                 hub = maryland.CountyHub(self.db)
                 try:
                     if any(d.path.exists() for d in hub.directories.values()) or matching.get_settings(self.db)["auto_assign_project"]:
-                        matching.suggest_from_counties(self.db, hub, limit=500)
+                        jid = matching.record_job_start(self.db, "county_scan", source_id=self.sid, message="Post-scan county match")
+                        try:
+                            res = matching.suggest_from_counties(self.db, hub, limit=500)
+                            matching.record_job_finish(
+                                self.db, jid, progress=res["scanned"],
+                                total=res["scanned"] + res["remaining"],
+                                message=f"Found {res['found']} suggestions; auto-assigned {res['auto_assigned']}",
+                            )
+                        except Exception as exc:
+                            matching.record_job_failure(self.db, jid, exc)
+                            log.warning("Post-scan county matching failed for source %s: %s", self.sid, exc)
                 finally:
                     hub.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Post-scan county matching setup failed for source %s: %s", self.sid, exc)
             try:
                 import ajera
+                import matching
                 if ajera.status(self.db)["jobs"]:
-                    ajera.match_folders(self.db)
-            except Exception:
-                pass
+                    jid = matching.record_job_start(self.db, "ajera_match", source_id=self.sid, message="Post-scan Ajera folder match")
+                    try:
+                        res = ajera.match_folders(self.db)
+                        matching.record_job_finish(
+                            self.db, jid, progress=res["folders"], total=res["folders"],
+                            message=f"Linked {res['auto_linked']} folders; inherited {res['inherited']} files",
+                        )
+                    except Exception as exc:
+                        matching.record_job_failure(self.db, jid, exc)
+                        log.warning("Post-scan Ajera matching failed for source %s: %s", self.sid, exc)
+            except Exception as exc:
+                log.warning("Post-scan Ajera matching setup failed for source %s: %s", self.sid, exc)

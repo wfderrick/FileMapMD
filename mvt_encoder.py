@@ -145,7 +145,7 @@ def _ring_centroid(pts: list[tuple[float, float]]) -> tuple[float, float, float]
 
 
 def _encode_polygon_and_centroid(
-    rings, z: int, x: int, y: int, extent: int, clip_buf: int, min_area: int
+    rings, z: int, x: int, y: int, extent: int, clip_buf: int, min_area: int, holes=()
 ) -> tuple[bytes, tuple[int, int] | None]:
     """Encode polygon rings as MVT v2.1 commands and return its unclipped centroid if inside tile."""
     n = 1 << z
@@ -158,14 +158,20 @@ def _encode_polygon_and_centroid(
     best_centroid: tuple[float, float] | None = None
     best_area = -1.0
 
-    for raw_ring in rings:
+    exterior_visible = False
+    for index,raw_ring in enumerate(rings):
+        interior = index in holes
+        if interior and not exterior_visible:
+            continue
+        if not interior:
+            exterior_visible = False
         if len(raw_ring) < 3:
             continue
         proj = _project_ring(raw_ring, n, x, y, extent)
         if len(proj) < 3:
             continue
         cx, cy, abs_a2 = _ring_centroid(proj)
-        if abs_a2 > best_area:
+        if not interior and not holes and abs_a2 > best_area:
             best_area = abs_a2
             best_centroid = (cx, cy)
 
@@ -194,8 +200,10 @@ def _encode_polygon_and_centroid(
             px_prev, py_prev = px, py
         if abs(area2) < min_area * 2:
             continue
-        if area2 < 0:
+        if (area2 < 0) != interior:
             int_pts.reverse()
+        if not interior:
+            exterior_visible = True
 
         # MoveTo(first), LineTo(rest), ClosePath
         x0, y0 = int_pts[0]
@@ -274,7 +282,7 @@ def encode_parcels_tile(
         if not rings:
             continue
         try:
-            geom_bytes, centroid_pt = _encode_polygon_and_centroid(rings, z, x, y, extent, clip_buf, min_area)
+            geom_bytes, centroid_pt = _encode_polygon_and_centroid(rings, z, x, y, extent, clip_buf, min_area, item.get("h",()))
         except (TypeError, ValueError, OverflowError):
             continue
         if not geom_bytes and centroid_pt is None:

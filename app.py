@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import ajera
 import folder_import
+from library import clean
 import matching
 import maryland
 import parcel_map
@@ -481,12 +482,38 @@ class Handler(BaseHTTPRequestHandler):
             self.json(worker.detail(int(match[1])))
         elif path == "/api/health":
             self.json(health.summary(db))
+        elif path == "/api/map/mvt-warm":
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json(service.mvt_prewarm_status())
+        elif path == "/api/map/hover":
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json(service.hover_parcel(params.get("county", "calvert"), params.get("account", "")))
+        elif path == "/api/ops/groups/status":
+            self.json(matching.group_index_status(db))
+        elif path == "/api/ajera/holds":
+            self.json(ajera.list_holds(db))
+        elif path == "/api/ops/jobs":
+            self.json(matching.list_jobs(db, int(params.get("limit", 30) or 30)))
+        elif path == "/api/ops/dashboard":
+            self.json(health.operations_dashboard(db))
+        elif path == "/api/cad/dependencies":
+            self.json(cad_tools.dependencies(db, params))
+        elif path == "/api/properties/duplicates":
+            self.json(health.duplicate_properties(db, params))
+        elif path == "/api/matches/history":
+            self.json(matching.assignment_history(db, params))
+        elif match := re.fullmatch(r"/api/properties/([1-9]\d{0,17})/timeline", path):
+            self.json(health.property_timeline(db, int(match[1]), params))
         elif path == "/api/relationships":
             self.json(health.relationships(db, params))
         elif match := re.fullmatch(r"/api/properties/([1-9]\d{0,17})/history", path):
             self.json(organization.property_history(db, int(match[1]), params))
         elif path == "/api/matches/settings":
             self.json(matching.get_settings(db))
+        elif path == "/api/matches/links":
+            self.json(matching.link_review(db))
+        elif path == "/api/matches/county/preview-high":
+            self.json(matching.high_preview(db,params))
         elif path == "/api/matches/groups":
             self.json(matching.unassigned_groups(db, params))
         elif path == "/api/matches/folders":
@@ -630,6 +657,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(workflows.add_subdivision_alias(db, meta), 201)
         elif match := re.fullmatch(r"/api/subdivision-aliases/([1-9]\d{0,17})/delete", path):
             self.json(workflows.delete_subdivision_alias(db, int(match[1])))
+        elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/mvt-warm", path):
+            service = self.server.map if db is self.server.library else self.server.sample_map
+            self.json(service.start_mvt_prewarm(match[1]))
         elif match := re.fullmatch(r"/api/counties/([a-z-]{3,20})/(refresh|polygons|overlays|cancel)", path):
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             directory = hub.get(match[1])
@@ -700,10 +730,26 @@ class Handler(BaseHTTPRequestHandler):
             self.json(ajera.match_folders(db))
         elif path == "/api/matches/folders":
             self.json(ajera.decide_folder(db, meta))
+        elif path == "/api/matches/undo":
+            self.json(matching.undo_batch(db,clean(meta.get("batch",""),64)))
+        elif path == "/api/ops/groups/rebuild":
+            self.json(matching.rebuild_groups(db))
+        elif path == "/api/ajera/holds/resolve":
+            self.json(ajera.resolve_hold(db, meta))
+        elif path == "/api/ops/jobs/retry":
+            hub = self.server.counties if db is self.server.library else self.server.sample_counties
+            self.json(matching.retry_job(db, hub, meta.get("job_id")))
+        elif path == "/api/ops/jobs/cancel":
+            self.json(matching.cancel_job(db, meta.get("job_id")))
+        elif path == "/api/properties/merge":
+            self.json(health.merge_properties(db, meta.get("keep_id"), meta.get("drop_id")))
+        elif path == "/api/matches/resolve":
+            self.json(matching.resolve_report(db,clean(meta.get("report",""),64)))
         elif path == "/api/matches/groups/assign":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json(matching.assign_group(
-                db, hub, meta.get("mode"), meta.get("group_key"),
+                db, hub, meta.get("mode"), meta.get("group_key"), params=meta,
+                scope=meta.get("scope","matching"),preview=meta.get("preview") or "",
                 property_id=meta.get("property_id"),
                 county_slug=meta.get("county", ""),
                 account=meta.get("account", ""),
@@ -713,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(matching.decide_county_many(db, hub, meta.get("items"), meta.get("action")))
         elif path == "/api/matches/county/accept-high":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
-            self.json(matching.accept_high_county(db, hub))
+            self.json(matching.accept_high_county(db, hub, meta, preview=meta.get("preview") or ""))
         elif path == "/api/matches/county/scan":
             hub = self.server.counties if db is self.server.library else self.server.sample_counties
             self.json(matching.suggest_from_counties(db, hub))

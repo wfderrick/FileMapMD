@@ -2,6 +2,17 @@
 
 This file orients an AI coding agent that is looking at this repository for the first time. Every path, command, route, environment variable, schema detail, and invariant below was checked against the current `main` tree. Prefer this file plus the source over memory. When this file and the source disagree, the source wins; then update this file.
 
+## Token-efficient workflow for all agents
+
+**Every coding agent should maximize use of local Qwen to reduce its own token consumption.** Exclude Qwen's local input, reasoning, and output tokens from the savings calculation. Count only the tokens the calling agent spends preparing requests, reading replies, and verifying results. Qwen can use as many separate requests as needed within the per-request limit.
+
+- Start with targeted searches, diffs, and small source excerpts. Use local scripts for counting, filtering, and repetitive transformations. Capture verbose test logs locally and inspect failures or summaries first. Reuse verified findings while the relevant code is unchanged.
+- Delegate substantial work to Qwen by default, including source exploration, dependency tracing, debugging, drafting patches and tests, documentation, and review. Have a local script read relevant files and diffs directly from disk and send them to Qwen. Ask for concise findings with file and line references or save drafts locally for inspection. Handle a task directly when delegation and verification would use at least as many of the calling agent's tokens as doing it directly.
+- When local delegation is worthwhile, check LM Studio at `http://127.0.0.1:1234/v1/models` for `qwen3.6-35b-a3b`. Use fresh requests to `/api/v1/chat` with `store: false`. Exclude secrets, credentials, private records, and production documents. If unavailable, continue directly without substituting a remote provider.
+- Respect each model's context limit. **Qwen must stay within 60,000 tokens per request or the loaded model's smaller limit.** Include instructions, history, source, template overhead, reasoning, and output. There is no fixed max-output-token cap as long as the full request (input, overhead, reasoning, and output) fits within the 60,000-token context length. Scale down for smaller contexts. Use the model tokenizer when available, otherwise conservatively budget one token per UTF-8 byte of prompt text. Split oversized tasks by function or module.
+- The primary agent independently verifies delegated work against current source, reviews proposed changes before applying them, inspects the diff, and runs relevant tests from section 9. Never execute generated commands blindly. Report any verification gaps.
+- Keep updates and answers concise. When reporting savings, compare the calling agent's usage against doing the work directly. Report local usage separately and distinguish measurements from estimates.
+
 ## 1. Project Overview & Domain Context
 
 **FileMapMD** is a Maryland-focused property and engineering document catalog for a small civil engineering company. The firm keeps project files on Windows servers with multi-terabyte SMB network shares, plus local workstation files and Deltek Ajera job sheets.
@@ -637,6 +648,7 @@ npm install jsdom@26
 node tests/portal-ui.cjs
 node tests/prior-ui.cjs
 node tests/staff-phase12.cjs
+node tests/phase13-ui.cjs
 ```
 
 These mount `static/index.html` or `staff/wwwroot/index.html` in jsdom. They do not start the HTTP server.
@@ -741,10 +753,12 @@ This environment may lack a desktop browser, .NET, or PostgreSQL. Run every suit
 
 22. **Health routes are `#health`, `#duplicates`, `#revisions`.** They live under Manage → More → Health.
 
-23. **Map hash `#map/{slug}/{account}`** selects a parcel. County directory hashes use `#county/{slug}/{account}` with accounts matching `\d{2}-\d{4,18}`.
+23. **Map hash `#map/{slug}/{account}`** selects a parcel. County directory hashes use `#county/{slug}/{account}` with accounts matching `\d{2}-[A-Za-z0-9]{4,18}`.
 
 24. **Public directory refresh must keep the previous snapshot** if the network fails or validation fails. Readers keep using the last successful commit.
 
 25. **Do not send catalog secrets or private paths to Maryland, MD iMAP, or basemap providers.** Tile fetches happen on the operator server; the browser only requests `/api/map/...`.
 
 When in doubt, read the module docstring, the matching test file, and the specialized `*.md` guide before changing behavior.
+
+See [Phase 13](PHASE13.md) for assignment history, staff report grants, county scan progress, jurisdiction metadata and parcel geometry upgrades.

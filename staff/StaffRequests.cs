@@ -7,7 +7,7 @@ using Npgsql;
 namespace Sitefile;
 
 internal sealed record StaffRequest(string? Text = null, int Batch = 0, bool Project = false,
-    string? Id = null, string? Kind = null, string? Name = null, int RadiusFt = 1000, string? AsOf = null);
+    string? Id = null, string? Kind = null, string? Name = null, int RadiusFt = 1000, string? AsOf = null, string? PropertyId = null);
 
 internal sealed class StaffRequests(Session visitor, NpgsqlDataSource db, WindowsIdentity user,
     string[] roots, CancellationToken stop)
@@ -44,7 +44,7 @@ internal sealed class StaffRequests(Session visitor, NpgsqlDataSource db, Window
                 $"filemapmd-window-{input.Batch + 1}-{items.Count}-rows.csv");
         }
 
-        if (route is "nearby" or "preview")
+        if (route is "nearby" or "preview" or "report")
         {
             if (!long.TryParse(input.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
                 || id <= 0 || input.RadiusFt is < 50 or > 26400)
@@ -53,6 +53,27 @@ internal sealed class StaffRequests(Session visitor, NpgsqlDataSource db, Window
             var anchor = await Search.ById(db, id, stop);
             if (anchor == null || !Access.CanRead(user, anchor.Path, roots))
                 return await Reject(route, 404);
+            if (route == "report")
+            {
+                if (anchor.PropertyId != input.PropertyId ||
+                    !long.TryParse(anchor.PropertyId, NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
+                    return await Reject(route, 404);
+                if (input.Text is not { Length: > 0 and <= 400 } note || string.IsNullOrWhiteSpace(note)
+                    || note.Contains('\0')) return await Reject(route, 400);
+                await using var cmd = db.CreateCommand("""
+                    INSERT INTO sitefile.link_reports(report_id,document_id,property_id,reporter,note,reported_at)
+                    VALUES ($1,$2,$3,$4,$5,$6)
+                    """);
+                cmd.Parameters.AddWithValue(Guid.NewGuid().ToString("N"));
+                cmd.Parameters.AddWithValue(id);
+                cmd.Parameters.AddWithValue(pid);
+                cmd.Parameters.AddWithValue(visitor.Account);
+                cmd.Parameters.AddWithValue(note.Trim());
+                cmd.Parameters.AddWithValue(DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture));
+                await cmd.ExecuteNonQueryAsync(stop);
+                await visitor.Audit(db,route,"ok",1,stop);
+                return Results.NoContent();
+            }
             if (route == "preview")
             {
                 var links = new List<FileLink>();

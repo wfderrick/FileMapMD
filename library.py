@@ -385,6 +385,8 @@ class Library:
             text.extend(indexed_text(conn, doc_id))
         conn.execute("DELETE FROM doc_search WHERE rowid=?", (doc_id,))
         conn.execute("INSERT INTO doc_search(rowid,body) VALUES (?,?)", (doc_id, " ".join(text)))
+        from matching import sync_doc_group
+        sync_doc_group(conn, doc_id)
 
     @staticmethod
     def _document(conn, doc_id):
@@ -410,6 +412,27 @@ class Library:
             if params.get(key):
                 clauses.append(f"{column}=? COLLATE NOCASE")
                 args.append(params[key])
+        if params.get("project") and not params.get("project_number"):
+            clauses.append("lower(d.project_number) LIKE ?")
+            args.append(f"%{params['project'].strip().lower()}%")
+        if params.get("subdivision"):
+            sub_like = f"%{params['subdivision'].strip().lower()}%"
+            clauses.append("(lower(coalesce(p.subdivision,'')) LIKE ? OR "
+                           "EXISTS(SELECT 1 FROM document_facts df WHERE df.document_id=d.id AND lower(df.subdivision) LIKE ?))")
+            args.extend([sub_like, sub_like])
+        if params.get("lot"):
+            lot_val = params["lot"].strip().lower()
+            clauses.append("(lower(coalesce(p.lot,''))=? OR "
+                           "EXISTS(SELECT 1 FROM document_facts df WHERE df.document_id=d.id AND lower(df.lot)=?))")
+            args.extend([lot_val, lot_val])
+        has_text = params.get("has_text")
+        if has_text == "pdf":
+            clauses.append("EXISTS(SELECT 1 FROM pdf_pages pp WHERE pp.document_id=d.id)")
+        elif has_text == "cad":
+            clauses.append("EXISTS(SELECT 1 FROM cad_reports cr WHERE cr.document_id=d.id)")
+        elif has_text == "1":
+            clauses.append("(EXISTS(SELECT 1 FROM pdf_pages pp WHERE pp.document_id=d.id) "
+                           "OR EXISTS(SELECT 1 FROM cad_reports cr WHERE cr.document_id=d.id))")
         if params.get("source_id"):
             clauses.append("sf.source_id=?")
             args.append(positive(params["source_id"], "source"))
@@ -443,7 +466,7 @@ class Library:
         elif params.get("property_id"):
             clauses.append("d.property_id=?")
             args.append(positive(params["property_id"], "property"))
-        for key, operator in (("from", ">="), ("to", "<=")):
+        for key, operator in (("from", ">="), ("to", "<="), ("date_from", ">="), ("date_to", "<=")):
             if params.get(key):
                 clauses.append(f"d.doc_date<>'' AND d.doc_date{operator}?")
                 args.append(params[key])
@@ -453,7 +476,7 @@ class Library:
         with self.connection() as conn:
             # Skip the per-document current-version and property joins for counts
             # whenever filters only touch document metadata or the full-text index.
-            need_files = drawings or pdf_state == "unprocessed" or any(params.get(key) for key in ("format", "storage", "source_id", "missing", "coverage"))
+            need_files = drawings or pdf_state == "unprocessed" or any(params.get(key) for key in ("format", "storage", "source_id", "missing", "coverage", "subdivision", "lot", "has_text"))
             if terms:
                 clause, search_args = search_filter(conn, params["q"], documents=True)
                 clauses.append(clause)
@@ -514,8 +537,13 @@ class Library:
                     conn.execute("UPDATE document_facts SET manual=manual | ? WHERE document_id=?",
                                  (explicit, doc_id))
                 assignments = ", ".join(f"{k}=?" for k in fields)
+                edited = timestamp()
                 conn.execute(f"UPDATE documents SET {assignments}, updated_at=? WHERE id=?",
-                             (*fields.values(), timestamp(), doc_id))
+                             (*fields.values(), edited, doc_id))
+                if old["property_id"] != fields["property_id"]:
+                    from matching import record_link
+                    record_link(conn, doc_id, old["property_id"], fields["property_id"],
+                                fields["project_number"], "Document edit", edited)
                 if old["project_number"] != fields["project_number"] or old["property_id"] != fields["property_id"]:
                     from matching import invalidate
                     invalidate(conn)

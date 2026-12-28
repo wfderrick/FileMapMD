@@ -41,6 +41,7 @@ async function exercise(role) {
     if (path === "preferences/delete") prefs = prefs.filter(item => item.id !== body.id);
     if (path === "search") return data([plan, pdf, neighbor]);
     if (path === "alerts") return data({items:[plan],asOf});
+    if (path === "report") return {ok:true,status:204};
     if (path === "preview") return revoked ? {ok:false,status:404} :
       data({...plan, links:[{kind:"drawing_pdf",file:pdf}]});
     if (path === "nearby") return data({anchor:plan, items:[
@@ -73,6 +74,10 @@ async function exercise(role) {
     await click(".preview");
     assert.deepEqual(requests.at(-1).body,{id:testId});
     assert.equal(one(".related code").textContent,pdf.path);
+    one("dialog textarea").value="Check this lot";
+    await click("dialog details button");
+    assert.equal(requests.at(-1).path,"report");
+    assert.deepEqual(requests.at(-1).body,{id:testId,propertyId:"17",text:"Check this lot"});
     assert.equal(one("dialog img"),null);
     await click("dialog .modalHead button");
     revoked=true;

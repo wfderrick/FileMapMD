@@ -630,6 +630,26 @@ def _ring_lonlat(ring, precision=6):
     return out
 
 
+def parcel_parts(geom):
+    """Flat exterior rings followed by their holes. h stores the interior ring indices."""
+    coords = geom.get("coordinates") or []
+    polygons = [coords] if geom.get("type") == "Polygon" else coords if geom.get("type") == "MultiPolygon" else []
+    rings, holes = [], []
+    for polygon in polygons:
+        for i, raw in enumerate(polygon):
+            ring = _ring_lonlat(raw)
+            if len(ring) < 3 or len(ring) != len(raw):
+                return {"g": [], "h": []}
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            if len(ring) < 4:
+                return {"g": [], "h": []}
+            if i:
+                holes.append(len(rings))
+            rings.append(ring)
+    return {"g":rings, "h":holes}
+
+
 def _extract_poly_rings(geom, precision=6):
     gtype = geom.get("type")
     coords = geom.get("coordinates")
@@ -863,14 +883,16 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
         raise AppError(f"MD iMAP returned no parcel count for {meta['name']}.")
     progress(0, expected)
     merged = {}
+    seen = set()
+    skipped = 0
     offset = 0
     fetched = 0
-    while True:
+    while fetched < expected:
         if cancelled():
             raise AppError("Polygon download cancelled.")
         query = urlencode({
             "where": where,
-            "outFields": "ACCTID,JURSCODE",
+            "outFields": "OBJECTID,ACCTID,JURSCODE",
             "outSR": "4326",
             "returnGeometry": "true",
             "geometryPrecision": "6",
@@ -881,29 +903,30 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
         })
         payload = _read_url(PARCEL_URL + "?" + query, limit=24 * 1024**2, timeout=60, label="MD iMAP")
         features = payload.get("features")
-        if not isinstance(features, list) or not features:
-            break
-        exceeded = _exceeded_transfer_limit(payload)
+        if not isinstance(features,list) or not features or fetched+len(features)>expected:
+            raise AppError(f"Incomplete parcel download ({fetched} of {expected}). Previous boundaries retained.")
         for feat in features:
             props = feat.get("properties") or {}
-            acct = str(props.get("ACCTID") or "").strip()
-            if not acct or acct.upper() in ("ROW", "NO ID"):
+            oid = props.get("OBJECTID",feat.get("id"))
+            identity = str(oid) if oid is not None else json.dumps(feat,sort_keys=True)
+            if identity in seen:
+                raise AppError("Repeated parcel feature. Previous boundaries retained.")
+            seen.add(identity)
+            pan = normalize_county_account(county_slug,str(props.get("ACCTID") or ""))
+            parts = parcel_parts(feat.get("geometry") or {})
+            if not pan or not parts["g"]:
+                skipped += 1
                 continue
-            pan = normalize_county_account(county_slug, acct)
-            if not pan:
-                continue
-            rings = _extract_poly_rings(feat.get("geometry") or {})
-            if not rings:
-                continue
-            existing = merged.get(pan)
-            if existing is None:
-                merged[pan] = rings
-            else:
-                existing.extend(rings)
+            group = merged.setdefault(pan,{"g":[],"h":[]})
+            base = len(group["g"])
+            group["h"].extend(base+n for n in parts["h"])
+            group["g"].extend(parts["g"])
         fetched += len(features)
-        progress(min(fetched, expected), expected)
-        if len(features) < POLYGON_BATCH and not exceeded:
+        progress(fetched,expected)
+        if fetched == expected:
             break
+        if len(features)<POLYGON_BATCH and not _exceeded_transfer_limit(payload):
+            raise AppError(f"Incomplete parcel download ({fetched} of {expected}). Previous boundaries retained.")
         offset += len(features)
         time.sleep(0.1)
     if cancelled():
@@ -911,17 +934,36 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
     if not merged:
         raise AppError(f"MD iMAP returned no parcel polygons for {meta['name']}.")
     rows = []
-    for pan, rings in merged.items():
+    for pan, parts in merged.items():
+        rings = parts["g"]
         xs = [pt[0] for ring in rings for pt in ring]
         ys = [pt[1] for ring in rings for pt in ring]
         if not xs or not ys:
+            skipped += 1
             continue
-        blob = zlib.compress(json.dumps(rings, separators=(",", ":")).encode("ascii"), level=6)
-        rows.append((pan, min(xs), max(xs), min(ys), max(ys), blob))
+        min_lon, max_lon, min_lat, max_lat = min(xs), max(xs), min(ys), max(ys)
+        if not (36.0 <= min_lat <= max_lat <= 42.0 and -81.0 <= min_lon <= max_lon <= -73.0):
+            skipped += 1
+            continue
+        blob = zlib.compress(json.dumps(parts, separators=(",", ":")).encode("ascii"), level=6)
+        rows.append((pan, min_lon, max_lon, min_lat, max_lat, blob))
+    if not rows:
+        raise AppError(f"MD iMAP returned no valid parcel polygons for {meta['name']}. Previous boundaries retained.")
+    if fetched >= 20 and len(rows) < fetched * 0.55:
+        raise AppError(
+            f"Parcel geometry coverage dropped ({len(rows)} valid of {fetched} fetched). Previous boundaries retained."
+        )
     stamp = timestamp()
     with closing(_connect(path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("CREATE TABLE IF NOT EXISTS polygon_info (total INTEGER NOT NULL, refreshed TEXT NOT NULL)")
+        prev_row = conn.execute("SELECT total FROM polygon_info LIMIT 1").fetchone()
+        prev_total = int(prev_row[0]) if prev_row and prev_row[0] else 0
+        if prev_total >= 20 and len(rows) < prev_total * 0.75:
+            conn.rollback()
+            raise AppError(
+                f"Parcel geometry count dropped sharply ({len(rows)} vs {prev_total} cached). Previous boundaries retained."
+            )
         conn.execute("""CREATE TABLE IF NOT EXISTS polygons (
             account TEXT PRIMARY KEY, min_lon REAL NOT NULL, max_lon REAL NOT NULL,
             min_lat REAL NOT NULL, max_lat REAL NOT NULL, geom BLOB NOT NULL
@@ -938,7 +980,7 @@ def sync_polygons(path, county_slug, progress=lambda done, total: None, cancelle
         conn.execute("DELETE FROM polygon_info")
         conn.execute("INSERT INTO polygon_info(total,refreshed) VALUES(?,?)", (len(rows), stamp))
         conn.commit()
-    return {"total": len(rows), "refreshed": stamp}
+    return {"total": len(rows), "refreshed": stamp, "features": fetched, "skipped": skipped}
 
 
 _COUNTY_ALIAS_EXTRAS = {
@@ -1034,7 +1076,7 @@ def _company(conn, accounts, county_slug="calvert"):
     code = meta["code"]
     names = _COUNTY_MATCHERS[county_slug]
     codes = [prefix + pan.replace("-", "") for pan in accounts for prefix in ("", code)]
-    normalized = "replace(replace(replace(trim(parcel_id),'-',''),'.',''),' ','')"
+    normalized = "replace(replace(replace(upper(trim(parcel_id)),'-',''),'.',''),' ','')"
     rows = conn.execute(
         f"""SELECT p.id,p.address,p.parcel_id,
         (SELECT count(*) FROM documents d WHERE d.property_id=p.id) AS documents,
@@ -1174,6 +1216,11 @@ class Directory:
         with self.lock:
             self.job.update(loaded=loaded, expected=total, queued=False)
 
+    def _refresh_boundaries(self):
+        result = sync_polygons(self.path,self.county_slug,self._progress,self.stop.is_set)
+        with self.lock:
+            self.job.update(skipped_features=result["skipped"],failed_at="")
+
     def _run(self, mode="accounts"):
         if mode is True:
             mode = "polygons"
@@ -1194,7 +1241,7 @@ class Directory:
             elif mode == "polygons":
                 with self.lock:
                     self.job.update(queued=False, stage="polygons", loaded=0, expected=0)
-                sync_polygons(self.path, self.county_slug, self._progress, self.stop.is_set)
+                self._refresh_boundaries()
             elif mode == "gis":
                 with self.lock:
                     self.job.update(queued=False, stage="gis", loaded=0, expected=0)
@@ -1210,7 +1257,7 @@ class Directory:
                         with self.lock:
                             self.job.update(stage="polygons", loaded=0, expected=0)
                         try:
-                            sync_polygons(self.path, self.county_slug, self._progress, self.stop.is_set)
+                            self._refresh_boundaries()
                         except AppError as exc:
                             # Keep downloaded property records even if polygon download fails.
                             error = f"Property data saved; lot lines failed: {exc}"
@@ -1222,7 +1269,7 @@ class Directory:
             if acquired:
                 self.download_lock.release()
             with self.lock:
-                self.job.update(running=False, queued=False, stage="", error=error)
+                self.job.update(running=False, queued=False, stage="", error=error, failed_at=timestamp() if error else "")
 
     def close(self):
         self.stop.set()
@@ -1266,7 +1313,7 @@ class Directory:
                 row["company"] = linked.get(row["parcel_id"], [])
         return {**result, "items": records, "status": status}
 
-    def ensure_property(self, raw_account, extra=None):
+    def ensure_property(self, raw_account, extra=None, *, connection=None):
         """Return the existing company property for a county parcel, or create it automatically."""
         pan = normalize_county_account(self.county_slug, raw_account)
         if not pan:
@@ -1281,7 +1328,8 @@ class Directory:
             if not row:
                 raise AppError(f"Tax account {pan} was not found in {self.county_name}.", 404)
             record = json.loads(row[0])
-        with self.db.connection(write=True) as conn:
+        from contextlib import nullcontext
+        with (nullcontext(connection) if connection is not None else self.db.connection(write=True)) as conn:
             existing = _company(conn, [pan], self.county_slug).get(pan)
             if existing:
                 return self.db._property(conn, existing[0]["id"])

@@ -165,3 +165,184 @@ def relationships(db, params):
                 "id", "title", "filename", "revision", "storage", "size", "source_id",
                 "source_name", "property_id", "project_number", "source_path")})
     return {"kind": kind, "page": page, "limit": limit, "total": total, "items": list(items.values())}
+
+
+def duplicate_properties(db, params=None):
+    """Find potential duplicate properties by normalized tax account or street address."""
+    import re
+    params = params or {}
+    groups = {}
+    with db.connection() as conn:
+        rows = conn.execute("""
+            SELECT p.id, p.address, p.city, p.state, p.zip, p.county, p.parcel_id, p.owner,
+                   p.subdivision, p.lot, p.updated_at,
+                   (SELECT count(*) FROM documents d WHERE d.property_id=p.id) AS documents,
+                   (SELECT count(*) FROM ajera_jobs j WHERE j.property_id=p.id) AS jobs
+            FROM properties p ORDER BY p.id""").fetchall()
+    for row in rows:
+        item = dict(row)
+        parcel_norm = re.sub(r"[\s.-]", "", (item["parcel_id"] or "")).upper()
+        county_norm = (item["county"] or "").strip().lower()
+        if len(parcel_norm) >= 6:
+            key = ("parcel", f"{county_norm}|{parcel_norm}")
+            groups.setdefault(key, []).append(item)
+        addr_norm = re.sub(r"[^a-z0-9]+", " ", (item["address"] or "").lower()).strip()
+        city_norm = re.sub(r"[^a-z0-9]+", " ", (item["city"] or "").lower()).strip()
+        if addr_norm and len(addr_norm) >= 5 and any(ch.isdigit() for ch in addr_norm):
+            key = ("address", f"{county_norm}|{city_norm}|{addr_norm}")
+            groups.setdefault(key, []).append(item)
+    items = []
+    seen_sets = set()
+    for (kind, ref), members in groups.items():
+        if len(members) < 2:
+            continue
+        sig = tuple(m["id"] for m in members)
+        if sig in seen_sets:
+            continue
+        seen_sets.add(sig)
+        items.append({"kind": kind, "key": ref, "count": len(members), "properties": members})
+    items.sort(key=lambda g: (-g["count"], g["kind"], g["properties"][0]["id"]))
+    return {"total": len(items), "items": items[:100]}
+
+
+def merge_properties(db, keep_id, drop_id):
+    """Merge duplicate property drop_id into keep_id atomically without touching source files."""
+    keep = positive(keep_id, "keep property")
+    drop = positive(drop_id, "duplicate property")
+    if keep == drop:
+        raise AppError("Choose two different properties to merge.")
+    from library import timestamp
+    from matching import invalidate
+    now = timestamp()
+    with db.connection(write=True) as conn:
+        kp = conn.execute("SELECT * FROM properties WHERE id=?", (keep,)).fetchone()
+        dp = conn.execute("SELECT * FROM properties WHERE id=?", (drop,)).fetchone()
+        if not kp or not dp:
+            raise AppError("Property not found.", 404)
+        moved_docs = [r[0] for r in conn.execute("SELECT id FROM documents WHERE property_id=?", (drop,))]
+        conn.execute("UPDATE documents SET property_id=?, updated_at=? WHERE property_id=?", (keep, now, drop))
+        conn.execute("UPDATE ajera_jobs SET property_id=?, updated_at=? WHERE property_id=?", (keep, now, drop))
+        conn.execute("UPDATE ajera_folder_links SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("UPDATE folder_match_candidates SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("UPDATE link_changes SET old_property=? WHERE old_property=?", (keep, drop))
+        conn.execute("UPDATE link_changes SET new_property=? WHERE new_property=?", (keep, drop))
+        conn.execute("UPDATE link_reports SET property_id=? WHERE property_id=?", (keep, drop))
+        # Preserve pending match candidates without violating (document_id, property_id) PK.
+        conn.execute("""DELETE FROM match_candidates WHERE property_id=? AND document_id IN
+            (SELECT document_id FROM match_candidates WHERE property_id=?)""", (drop, keep))
+        conn.execute("UPDATE match_candidates SET property_id=? WHERE property_id=?", (keep, drop))
+        conn.execute("DELETE FROM property_coordinates WHERE property_id=?", (drop,))
+        if dp["notes"] and dp["notes"] not in (kp["notes"] or ""):
+            merged_notes = ((kp["notes"] or "").rstrip() + "\n" + f"[Merged #{drop}] {dp['notes']}").strip()[:4000]
+            conn.execute("UPDATE properties SET notes=?, updated_at=? WHERE id=?", (merged_notes, now, keep))
+        conn.execute("DELETE FROM property_search WHERE rowid=?", (drop,))
+        conn.execute("DELETE FROM properties WHERE id=?", (drop,))
+        kept = conn.execute("SELECT * FROM properties WHERE id=?", (keep,)).fetchone()
+        from library import compact
+        from organization import location_text
+        prop_dict = dict(kept)
+        conn.execute("DELETE FROM property_search WHERE rowid=?", (keep,))
+        search_text = " ".join([
+            str(prop_dict.get(k) or "") for k in (
+                "address", "city", "state", "zip", "parcel_id", "county", "owner",
+                "subdivision", "lot", "block", "section", "tax_map", "grid", "parcel_no", "notes",
+            )
+        ] + [compact(prop_dict.get("parcel_id") or ""), location_text(prop_dict)])
+        conn.execute("INSERT INTO property_search(rowid,body) VALUES (?,?)", (keep, search_text))
+        for doc_id in moved_docs:
+            db._index(conn, doc_id)
+        invalidate(conn)
+    return {"keep_id": keep, "dropped_id": drop, "moved_documents": len(moved_docs)}
+
+
+def property_timeline(db, property_id, params=None):
+    """Chronological timeline of documents, revisions, Ajera jobs, and assignment events."""
+    pid = positive(property_id, "property")
+    with db.connection() as conn:
+        if not conn.execute("SELECT 1 FROM properties WHERE id=?", (pid,)).fetchone():
+            raise AppError("Property not found.", 404)
+        events = []
+        for row in conn.execute("""
+            SELECT d.id AS document_id, d.title, d.category, d.project_number, d.doc_date,
+                   d.created_at, v.id AS version_id, v.filename, v.format, v.revision,
+                   (SELECT count(*) FROM versions vv WHERE vv.document_id=d.id) AS version_count
+            FROM documents d
+            JOIN versions v ON v.id=(SELECT id FROM versions WHERE document_id=d.id ORDER BY id DESC LIMIT 1)
+            WHERE d.property_id=? ORDER BY coalesce(nullif(d.doc_date,''), d.created_at) DESC, d.id DESC LIMIT 200
+        """, (pid,)):
+            when = row["doc_date"] or row["created_at"][:10]
+            events.append({
+                "kind": "document", "date": when, "title": row["title"],
+                "detail": " · ".join(x for x in (
+                    row["category"], row["format"],
+                    f"Rev {row['revision']}" if row["revision"] else "",
+                    row["project_number"],
+                    f"{row['version_count']} versions" if row["version_count"] > 1 else "",
+                ) if x),
+                "document_id": row["document_id"], "category": row["category"],
+                "project_number": row["project_number"], "filename": row["filename"],
+            })
+        for row in conn.execute("""
+            SELECT id, job_number, project_name, client, status, imported_at
+            FROM ajera_jobs WHERE property_id=? ORDER BY imported_at DESC LIMIT 50""", (pid,)):
+            events.append({
+                "kind": "job", "date": (row["imported_at"] or "")[:10],
+                "title": f"Job {row['job_number']}" + (f" · {row['project_name']}" if row["project_name"] else ""),
+                "detail": " · ".join(x for x in (row["client"], row["status"]) if x),
+                "job_id": row["id"], "project_number": row["job_number"],
+            })
+        for row in conn.execute("""
+            SELECT c.id, c.document_id, c.reason, c.operator_name, c.changed_at, c.reversed_at, d.title
+            FROM link_changes c LEFT JOIN documents d ON d.id=c.document_id
+            WHERE c.new_property=? ORDER BY c.id DESC LIMIT 50""", (pid,)):
+            events.append({
+                "kind": "assignment", "date": (row["changed_at"] or "")[:10],
+                "title": f"Linked: {row['title'] or ('#' + str(row['document_id']))}",
+                "detail": row["reason"] + (" (undone)" if row["reversed_at"] else "") + f" · {row['operator_name']}",
+                "document_id": row["document_id"], "reversed": bool(row["reversed_at"]),
+            })
+    events.sort(key=lambda e: (e["date"] or "", e["kind"] == "document"), reverse=True)
+    return {"property_id": pid, "total": len(events), "items": events[:200]}
+
+
+def operations_dashboard(db):
+    """Consolidated operations snapshot for indexing, matching jobs, coverage, and reviews."""
+    import matching
+    import cad_tools
+    cov = summary(db)
+    jobs = matching.list_jobs(db, limit=15)
+    cad_deps = cad_tools.dependencies(db, {"warnings_only": "1"})
+    dupes = duplicate_properties(db)
+    with db.connection() as conn:
+        sources = [dict(r) for r in conn.execute("""
+            SELECT id, name, state, scanned, total, missing, errors, error, started_at, finished_at
+            FROM sources ORDER BY id""")]
+        props_total = conn.execute("SELECT count(*) FROM properties").fetchone()[0]
+        geocoded = conn.execute("SELECT count(*) FROM property_coordinates WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchone()[0]
+        county_pending = conn.execute("SELECT count(*) FROM county_match_candidates WHERE decision='pending'").fetchone()[0]
+        folder_pending = conn.execute("SELECT count(*) FROM folder_match_candidates WHERE decision='pending'").fetchone()[0]
+        ajera_links = conn.execute("SELECT count(*) FROM ajera_folder_links").fetchone()[0]
+        ajera_holds = conn.execute("SELECT count(*) FROM ajera_holds").fetchone()[0]
+        open_reports = conn.execute("SELECT count(*) FROM link_reports WHERE resolved_at IS NULL").fetchone()[0]
+        prop_pending = conn.execute("SELECT count(*) FROM match_candidates WHERE decision='pending'").fetchone()[0]
+    return {
+        "coverage": {k: cov[k] for k in _COUNTS},
+        "sources": sources,
+        "jobs": jobs,
+        "mapping": {
+            "properties": props_total,
+            "geocoded": geocoded,
+            "county_pending": county_pending,
+            "ajera_links": ajera_links,
+            "ajera_holds": ajera_holds,
+        },
+        "reviews": {
+            "open_reports": open_reports,
+            "property_matches": prop_pending,
+            "county_matches": county_pending,
+            "folder_matches": folder_pending,
+            "duplicate_properties": dupes["total"],
+            "cad_warnings": cad_deps["warnings"],
+            "missing_xrefs": cad_deps["missing_references"],
+        },
+    }

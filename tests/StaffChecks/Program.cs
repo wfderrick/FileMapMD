@@ -111,7 +111,14 @@ if ((Environment.GetEnvironmentVariable("FILEMAP_DRILL_CONNECTION")
         return true;
     }, default);
     Console.WriteLine("Passed per-SID preferences, role changes and watch cutoff checks.");
+    await using (var linkReport = db.CreateCommand("""
+        INSERT INTO sitefile.link_reports(report_id,document_id,property_id,reporter,note,reported_at)
+        VALUES ('staff-test',10,1,'tester','Check parcel','2026-12-01')
+        """))
+        Expect(await linkReport.ExecuteNonQueryAsync() == 1, "Report a wrong link");
     foreach (var sql in new[] {"SELECT * FROM sitefile.versions LIMIT 1",
+                               "SELECT * FROM sitefile.link_reports LIMIT 1",
+                               "UPDATE sitefile.link_reports SET resolved_at='x' WHERE false",
                                "UPDATE sitefile.documents SET title='blocked' WHERE false",
                                "UPDATE sitefile.portal_preferences SET owner_sid='other' WHERE false",
                                "DELETE FROM sitefile.portal_audit WHERE false"})

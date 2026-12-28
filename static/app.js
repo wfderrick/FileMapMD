@@ -56,7 +56,7 @@ function fileIcon(d) {
     '<path d="M20 1v8q0 2 2 2h8L20 1Z" stroke="currentColor" fill="currentColor" fill-opacity=".2" stroke-width="1.3"/></svg><b>'+esc(ext)+'</b></span>';
 }
 let info, page=1, section, property, view="list", requestId=0, timer, toastTimer;
-const fields=["category","format","storage","source_id","coverage","pdf_state","from","to","project_number","sort"];
+const fields=["category","format","storage","source_id","coverage","pdf_state","from","to","project_number","subdivision","lot","has_text","sort"];
 const propMode = () => section==="properties"||section==="calvert";
 function toast(message) {
   clearTimeout(toastTimer);
@@ -229,11 +229,11 @@ async function route() {
   clearTimeout(sourceTimer);
   if(typeof countyTimer!=="undefined")clearTimeout(countyTimer);
   if(typeof mapDestroy==="function")mapDestroy();
-  const directory=location.hash.match(/^#(?:calvert|county(?:\/([a-z-]{3,20}))?)(?:\/(\d{2}-\d{4,18}))?$/);
+  const directory=location.hash.match(/^#(?:calvert|county(?:\/([a-z-]{3,20}))?)(?:\/(\d{2}-[A-Za-z0-9]{4,18}))?$/);
   if(directory){
     selectedCounty = location.hash.startsWith("#calvert") ? "calvert" : (directory[1] || selectedCounty || "calvert");
   }
-  const mapMatch=(location.hash===""||location.hash==="#")?["","",""]:location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-\d{4,18}))?$/);
+  const mapMatch=(location.hash===""||location.hash==="#")?["","",""]:location.hash.match(/^#map(?:\/(?:([a-z-]+)\/)?(\d{2}-[A-Za-z0-9]{4,18}))?$/);
   const showPropertyTabs=!!directory||location.hash==="#properties";
   $("#propertyTabs").hidden=!showPropertyTabs;
   $("#countyStatus").hidden=!directory;

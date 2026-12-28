@@ -81,7 +81,7 @@ app.MapGet("/operations", async (HttpContext ctx, NpgsqlDataSource db, Cancellat
     await session.Audit(db, "health", "ok", 0, stop);
     return Results.Text(report, "application/json");
 });
-foreach (var route in new[] { "search", "preview", "nearby", "export", "preferences",
+foreach (var route in new[] { "search", "preview", "report", "nearby", "export", "preferences",
                               "preferences/save", "preferences/delete", "alerts", "alerts/ack" })
 {
     app.MapPost("/" + route, (HttpContext ctx, NpgsqlDataSource db, CancellationToken stop) =>

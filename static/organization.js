@@ -100,11 +100,28 @@ function propertyOverview(p) {
       <a class="text countyLink" href="#map/${esc(p.map_county)}/${esc(p.map_account)}">${icon("map")}View on map ${icon("right")}</a></div>` : ""}
     <details id="historyPanel"><summary>Document history</summary>
       <div id="historyBody"></div></details>
+    <details id="timelinePanel"><summary>Chronological timeline</summary>
+      <div id="timelineBody"><p class="scanCaption">Loading timeline…</p></div></details>
     </section>`;
+}
+
+async function loadPropertyTimeline(id) {
+  const box=$("#timelineBody");
+  if(!box||property?.id!==id)return;
+  try{
+    const t=await request("properties/"+id+"/timeline");
+    if(!box.isConnected||property?.id!==id)return;
+    box.innerHTML=t.total?`<ol class="timeline">${t.items.map(ev=>`<li><time>${esc(ev.date||"—")}</time>
+      <div>${ev.document_id?`<button class="text" data-doc="${ev.document_id}">${esc(ev.title)}</button>`:`<strong>${esc(ev.title)}</strong>`}
+      <small>${esc([ev.kind,ev.detail].filter(Boolean).join(" · "))}</small></div></li>`).join("")}</ol>`
+      :"<p>No timeline events recorded yet.</p>";
+  }catch(e){box.textContent=e.message;}
 }
 
 async function loadPropertyHistory(id,num=1) {
   const box=$("#historyBody"), stats=$("#propertyStats");
+  const tl=$("#timelinePanel");
+  if(tl&&!tl.dataset.bound){tl.dataset.bound="1";tl.addEventListener("toggle",()=>{if(tl.open)loadPropertyTimeline(id);});}
   if(!box||property?.id!==id)return;
   box.innerHTML='<p class="scanCaption">Loading history…</p>';
   try{
@@ -193,6 +210,23 @@ function relatedReport(data) {
     <p>Scan your sources to refresh file information.</p><a class="secondary" href="#sources">View sources</a></div>`}`;
 }
 
+function propertyDuplicatesReport(dupes) {
+  if(!dupes||!dupes.total){
+    return `<div class="healthCaption"><h2>Duplicate properties</h2><p>No duplicate tax accounts or street addresses found.</p></div>`;
+  }
+  return `<div class="healthCaption"><h2>Duplicate properties (${dupes.total.toLocaleString()})</h2>
+    <p>Compare matching tax accounts or addresses side by side. Choose which property record to keep before merging.</p></div>
+    ${dupes.items.map((g,idx)=>`<article class="fileGroup" data-prop-dupe="${idx}">
+      <div class="groupHeader"><div><h3>${g.kind==="parcel"?"Matching tax account":"Matching address"}</h3><small>${esc(g.key)}</small></div>
+      <span class="tag t4">${plural(g.count,"property")}</span></div>
+      ${g.properties.map(p=>`<div class="groupFile"><span class="tile">${icon("pin")}</span>
+        <div><a class="text" href="#property/${p.id}"><strong>#${p.id} · ${esc(p.address||("Parcel "+p.parcel_id))}</strong></a>
+        <small>${esc([p.city,p.county,p.parcel_id,p.owner,p.subdivision,p.lot&&"Lot "+p.lot].filter(Boolean).join(" · "))}</small>
+        <small>${plural(p.documents||0,"file")} · ${plural(p.jobs||0,"job")}</small></div>
+        <button type="button" class="secondary" data-merge-group="${idx}" data-keep-id="${p.id}">Keep #${p.id} &amp; merge…</button></div>`).join("")}
+    </article>`).join("")}`;
+}
+
 async function healthPage(page) {
   const tab=location.hash, area=$("#sourceBody",page);
   const kind=tab==="#duplicates"?"duplicate":"revision";
@@ -201,15 +235,19 @@ async function healthPage(page) {
     <div id="healthResults"></div>`;
   const target=$("#healthResults",area);
   $("#backend").textContent="Catalog reports";
-  let num=1;
+  let num=1, propDupes={total:0,items:[]};
   async function load() {
     const key=++sourceRequest;
     target.innerHTML='<p class="scanCaption">Checking catalog records…</p>';
     try{
-      const data=await request(tab==="#health"?"health":"relationships?kind="+kind+"&limit=8&page="+num);
+      const [data, dupes]=await Promise.all([
+        request(tab==="#health"?"health":"relationships?kind="+kind+"&limit=8&page="+num),
+        tab==="#duplicates"?request("properties/duplicates").catch(()=>({total:0,items:[]})):Promise.resolve(null),
+      ]);
       if(!area.isConnected||tab!==location.hash||key!==sourceRequest)return;
       if(num>1&&!data.items.length){num=1;return load();}
-      target.innerHTML=tab==="#health"?coverageReport(data):relatedReport(data);
+      propDupes=dupes||{total:0,items:[]};
+      target.innerHTML=tab==="#health"?coverageReport(data):(tab==="#duplicates"?propertyDuplicatesReport(propDupes):"")+relatedReport(data);
     }catch(e){
       if(key===sourceRequest)target.innerHTML=`<div class="empty"><p>${esc(e.message)}</p><button class="secondary" data-refresh>Retry</button></div>`;
     }
@@ -222,6 +260,26 @@ async function healthPage(page) {
       num=+button.dataset.groupPage;
       area.scrollIntoView();
       load();
+    }
+    if(button.dataset.mergeGroup!==undefined){
+      const group=propDupes.items[Number(button.dataset.mergeGroup)];
+      const keepId=Number(button.dataset.keepId);
+      if(!group)return;
+      const keep=group.properties.find(p=>p.id===keepId);
+      const drops=group.properties.filter(p=>p.id!==keepId);
+      formDialog("Merge duplicate properties",
+        `<p>Keep <strong>#${keep.id} · ${esc(keep.address||keep.parcel_id)}</strong> and move all files, jobs, and history from:</p>
+        <ul class="batchList">${drops.map(p=>`<li><strong>#${p.id} · ${esc(p.address||p.parcel_id)}</strong><small>${plural(p.documents||0,"file")} · ${plural(p.jobs||0,"job")} · ${esc(p.parcel_id||"No parcel ID")}</small></li>`).join("")}</ul>
+        <p>Original source files on disk are never moved or deleted.</p>`,
+        "Merge into #"+keepId, async()=>{
+          let moved=0;
+          for(const d of drops){
+            const res=await request("properties/merge",{keep_id:keepId,drop_id:d.id});
+            moved+=res.moved_documents||0;
+          }
+          toast(`Merged ${drops.length} duplicate record(s) into #${keepId} (${moved} files moved)`);
+          await load();
+        });
     }
   };
   await load();

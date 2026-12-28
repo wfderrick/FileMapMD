@@ -273,6 +273,8 @@ Ambiguous folders, partial name matches, and billing-only jobs stay in review. U
 5. If the row says **Choose a property**, use **Assign folder…** and pick the real site. Do not pick a property just because it matches the billing address.
 6. Choose **Dismiss** if the suggestion is wrong. Dismissals stay dismissed for that folder and job.
 
+See the [Phase 13 operator and upgrade checklist](PHASE13.md) for assignment previews, undo, staff reports and county scan progress.
+
 **Match review** also lists ordinary file suggestions, county parcel suggestions, and unmatched folders or projects you can assign in one step. Filter by confidence, source, or text. Optional auto-assign rules can assign exact Maryland tax accounts or files that share a confirmed project number. Leave those off until you trust the data.
 
 ### 2.6 Staff search site

@@ -5,9 +5,37 @@ async function cadHub(container) {
     <div class="cadRow"><div><h3>Drawings</h3>
       <p>Open a drawing to inspect layers, text, and references.</p></div>
       ${demo?`<button class="primary" data-dwg>Try sample DWG</button>`:""}</div>
+    <details class="cadDepsPanel"><summary>Drawing dependencies</summary>
+      <label class="check"><input type="checkbox" data-deps-all>Show healthy inspected drawings</label>
+      <div class="cadDepsBody"><p class="scanCaption">Checking inspected drawings…</p></div></details>
     <details><summary>Workstation setup</summary><div class="cadSetup">Checking local tools…</div></details>
     </section>`;
   const root=$(".cadHub",container);
+  const depsPanel=$(".cadDepsPanel",root);
+  const depsBody=$(".cadDepsBody",depsPanel);
+  const depsToggle=$("[data-deps-all]",depsPanel);
+  async function loadDeps() {
+    if(!depsBody.isConnected)return;
+    depsBody.innerHTML='<p class="scanCaption">Checking inspected drawings…</p>';
+    try{
+      const data=await request("cad/dependencies"+(depsToggle.checked?"":"?warnings_only=1"));
+      if(!depsBody.isConnected)return;
+      const summary=`<p class="scanCaption">${data.inspected.toLocaleString()} inspected · ${data.healthy.toLocaleString()} healthy · ${data.warnings.toLocaleString()} with warnings · ${data.missing_references.toLocaleString()} missing Xrefs</p>`;
+      const labels={cataloged:"In catalog",missing:"Missing on scan",unavailable:"Source unavailable",unverified:"Unverified"};
+      if(!data.items.length){
+        depsBody.innerHTML=summary+`<p class="scanCaption">${depsToggle.checked?"No drawings have been inspected yet.":"No missing or unverified drawing references found."}</p>`;
+        return;
+      }
+      depsBody.innerHTML=summary+data.items.map(item=>`<div class="cadRef">
+        <div class="cadRow"><button type="button" class="text" data-doc="${item.document_id}"><strong>${esc(item.title||item.filename)}</strong></button>
+          <span class="state ${item.warning_refs?"error":"idle"}">${item.warning_refs?plural(item.warning_refs,"warning"):"Healthy"}</span></div>
+        <small>${esc([item.filename,item.project_number,plural(item.total_refs,"ref"),item.shortcut_count?plural(item.shortcut_count,"shortcut"):""].filter(Boolean).join(" · "))}</small>
+        ${(item.references||[]).map(ref=>`<small>${esc(ref.kind)} · ${esc(ref.name)} · <b>${esc(labels[ref.state]||ref.state)}</b> — ${esc(ref.path)}</small>`).join("")}
+      </div>`).join("");
+    }catch(err){depsBody.innerHTML=`<p class="error">${esc(err.message)}</p>`;}
+  }
+  depsPanel.addEventListener("toggle",()=>{if(depsPanel.open)loadDeps();});
+  depsToggle.onchange=()=>{if(depsPanel.open)loadDeps();};
   if(demo)$("[data-dwg]",root).onclick=async e=>{
     const button=e.currentTarget;
     button.disabled=true;button.textContent="Reading drawing…";

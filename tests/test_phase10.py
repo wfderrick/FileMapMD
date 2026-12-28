@@ -375,6 +375,7 @@ class Phase10HttpTests(unittest.TestCase):
                 with db.connection(write=True) as conn:
                     conn.execute("UPDATE versions SET storage='link', source_key=?, mtime_ns=1, location=? WHERE id=?",
                                  (f"f{idx}", rf"\\srv\Projects\21-0482\{name}", d["version_id"]))
+                    db._index(conn, d["id"])
                 folder_docs.append(d)
             groups = matching.unassigned_groups(db, {"mode": "folder"})
             self.assertEqual(groups["items"][0]["count"], 3)

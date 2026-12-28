@@ -1,0 +1,137 @@
+{
+  "allegany": [
+    "alle",
+    "allegany",
+    "allegany county"
+  ],
+  "anne-arundel": [
+    "aa",
+    "aa county",
+    "anne",
+    "anne arundel",
+    "anne arundel county"
+  ],
+  "baltimore-city": [
+    "baci",
+    "baltimore city",
+    "baltimore city county",
+    "city of baltimore"
+  ],
+  "baltimore-county": [
+    "baco",
+    "baltimore",
+    "baltimore county"
+  ],
+  "calvert": [
+    "calv",
+    "calvert",
+    "calvert county"
+  ],
+  "caroline": [
+    "caro",
+    "caroline",
+    "caroline county"
+  ],
+  "carroll": [
+    "carr",
+    "carroll",
+    "carroll county"
+  ],
+  "cecil": [
+    "ceci",
+    "cecil",
+    "cecil county"
+  ],
+  "charles": [
+    "char",
+    "charles",
+    "charles county"
+  ],
+  "dorchester": [
+    "dorc",
+    "dorchester",
+    "dorchester county"
+  ],
+  "frederick": [
+    "fred",
+    "frederick",
+    "frederick county"
+  ],
+  "garrett": [
+    "garr",
+    "garrett",
+    "garrett county"
+  ],
+  "harford": [
+    "harf",
+    "harford",
+    "harford county"
+  ],
+  "howard": [
+    "howa",
+    "howard",
+    "howard county"
+  ],
+  "kent": [
+    "kent",
+    "kent county"
+  ],
+  "montgomery": [
+    "mont",
+    "montgomery",
+    "montgomery county"
+  ],
+  "prince-georges": [
+    "pg",
+    "pg county",
+    "prin",
+    "prince george's",
+    "prince george's county",
+    "prince georges",
+    "prince georges county"
+  ],
+  "queen-annes": [
+    "quee",
+    "queen anne",
+    "queen anne's",
+    "queen anne's county",
+    "queen annes",
+    "queen annes county"
+  ],
+  "somerset": [
+    "some",
+    "somerset",
+    "somerset county"
+  ],
+  "st-marys": [
+    "saint mary's",
+    "saint mary's county",
+    "saint marys",
+    "st mary's",
+    "st marys",
+    "st marys county",
+    "st. mary's",
+    "st. mary's county",
+    "stma"
+  ],
+  "talbot": [
+    "talb",
+    "talbot",
+    "talbot county"
+  ],
+  "washington": [
+    "wash",
+    "washington",
+    "washington county"
+  ],
+  "wicomico": [
+    "wico",
+    "wicomico",
+    "wicomico county"
+  ],
+  "worcester": [
+    "worc",
+    "worcester",
+    "worcester county"
+  ]
+}

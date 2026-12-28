@@ -31,17 +31,17 @@ public static class Search
     }
 
     // A scoped rule applies to property metadata, never to a county name embedded in OCR text.
-    private static string[] Counties(string slug) => slug switch
+    private static readonly Dictionary<string,string[]> CountyNames = ReadCounties();
+
+    private static Dictionary<string,string[]> ReadCounties()
     {
-        "calvert" => ["calvert", "calvert county"],
-        "anne-arundel" => ["anne arundel", "anne arundel county"],
-        "prince-georges" => ["prince george's", "prince georges", "prince george's county",
-                             "prince georges county", "pg", "pg county"],
-        "charles" => ["charles", "charles county"],
-        "st-marys" => ["st. mary's", "st mary's", "st marys", "saint mary's", "saint marys",
-                       "st. mary's county", "st marys county", "saint mary's county"],
-        _ => []
-    };
+        using var stream = typeof(Search).Assembly.GetManifestResourceStream("Sitefile.jurisdictions.json")
+            ?? throw new InvalidOperationException("Missing county metadata.");
+        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string[]>>(stream)
+            ?? throw new InvalidOperationException("Invalid county metadata.");
+    }
+
+    private static string[] Counties(string slug) => CountyNames.GetValueOrDefault(slug) ?? [];
 
     private const int MaxAliasVariants = 10;
     private static readonly TimeSpan AliasCacheTtl = TimeSpan.FromSeconds(60);

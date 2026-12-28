@@ -6,3 +6,6 @@ GRANT SELECT ON sitefile.staff_aliases, sitefile.staff_links TO sitefile_portal;
 -- Do not grant owner_sid writes, BYPASSRLS or table ownership to the portal.
 GRANT SELECT, INSERT (kind,name,search_text,exact_project), UPDATE (seen_at), DELETE
     ON sitefile.portal_preferences TO sitefile_portal;
+-- Staff can report a visible file. The operator alone can read and resolve reports.
+GRANT INSERT (report_id,document_id,property_id,reporter,note,reported_at)
+    ON sitefile.link_reports TO sitefile_portal;

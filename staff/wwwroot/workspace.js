@@ -267,6 +267,27 @@ const staffDesk = (() => {
       const path = node("code","",record.path);
       path.tabIndex = 0;
       body.append(fields, path, button("Copy path", () => copyPath(path), "secondary"));
+      if (record.propertyId) {
+        const panel = node("details","related");
+        const note = node("textarea");
+        note.setAttribute("aria-label","Reason for reporting this property link");
+        note.placeholder = "Which lot should this file belong to?";
+        note.maxLength = 400;
+        const feedback = node("p");
+        feedback.setAttribute("role","status");
+        const send = button("Send to Match review", async () => {
+          const text = note.value.trim();
+          if (!text) { feedback.textContent = "Add a reason first."; note.focus(); return; }
+          send.disabled = true;
+          try {
+            await post("report",{id:record.id,propertyId:record.propertyId,text});
+            feedback.textContent = "Sent for review. The file link is unchanged.";
+            note.disabled = true;
+          } catch (e) { feedback.textContent = e.message; send.disabled = false; }
+        }, "secondary");
+        panel.append(node("summary","","Report wrong property"),note,send,feedback);
+        body.append(panel);
+      }
       if (record.links?.length) {
         const related = node("section","related");
         related.append(node("h3","","Related files"));

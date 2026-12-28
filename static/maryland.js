@@ -40,7 +40,8 @@ function countyStatus(status) {
     <strong>${demo?"Sample directory":"Maryland Open Data"} · ${esc(status.name||"Maryland")}</strong>
     <p>${demo?sample:updated}</p>${progress}
     ${!demo?`<p class="countySaved">${downloaded} of ${countyCatalog.length||24} Maryland jurisdictions downloaded locally.</p>`:""}
-    ${status.error?`<p role="alert">${esc(status.error)} Previous records are unchanged.</p>`:""}</div>
+    ${status.error?`<p role="alert">${esc(status.error)} ${status.failed_at ? esc(new Date(status.failed_at).toLocaleString()) : ""}</p>`:""}
+    ${status.skipped_features ? `<p>Skipped ${Number(status.skipped_features)} invalid boundary features.</p>`:""}</div>
     ${demo?"":`<button class="secondary" type="button">${icon(status.running?"x":"refresh")}
         ${status.running?"Cancel refresh":status.total?"Refresh directory":"Download directory"}</button>`}`;
   const pick=$("#countyPick", box);

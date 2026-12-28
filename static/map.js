@@ -67,6 +67,8 @@ function mapDestroy() {
   clearTimeout(mapState.gisTimer);
   clearTimeout(mapState.glSyncTimer);
   clearTimeout(mapState.glParcelTimer);
+  clearTimeout(mapState._hoverTimer);
+  clearTimeout(mapState._warmTimer);
   mapState.viewportCtrl?.abort();
   for (const ctrl of mapState.bgCtrls?.values() || []) ctrl.abort();
   for (const ctrl of mapState.gisCtrls?.values() || []) ctrl.abort();
@@ -823,11 +825,15 @@ function mapFindPolygonAt(st, lon, lat) {
       if (!st.counties.has(poly.county)) continue;
       const b = poly._b;
       if (b && (mx < b[0] || mx > b[1] || my < b[2] || my > b[3])) continue;
-      if (poly._g) {
-        if (poly._g.some(arr => mapPointInProjRing(mx, my, arr))) return poly;
-      } else if (poly.g?.some(ring => mapPointInRing(lon, lat, ring))) {
-        return poly;
+      const rings = poly._g || poly.g || [];
+      let inside = false;
+      for (let i=0; i<rings.length; i++) {
+        const hole = poly.h?.includes(i);
+        if (!hole && inside) return poly;
+        const hit = poly._g ? mapPointInProjRing(mx,my,rings[i]) : mapPointInRing(lon,lat,rings[i]);
+        inside = hole ? inside && !hit : hit;
       }
+      if (inside) return poly;
     }
   }
   return null;
@@ -1046,7 +1052,7 @@ function mapDraw(st) {
       if (status !== "none") {
         const rgb = MAP_POLY_RGB[status];
         ctx.fillStyle = `rgba(${rgb}, ${isSat ? 0.28 : 0.22})`;
-        ctx.fill();
+        ctx.fill("evenodd");
         ctx.strokeStyle = mapLotStroke(st);
         ctx.lineWidth = 1.55;
         ctx.stroke();
@@ -1066,7 +1072,7 @@ function mapDraw(st) {
       ctx.save();
       mapTraceShape(st, ctx, hPoly, w, h, polyWorldScale, polyOx, polyOy);
       ctx.fillStyle = isSat ? "rgba(255, 77, 90, 0.26)" : "rgba(214, 40, 57, 0.20)";
-      ctx.fill();
+      ctx.fill("evenodd");
       ctx.strokeStyle = mapLotStroke(st, "hover");
       ctx.lineWidth = 2.2;
       ctx.stroke();
@@ -1080,7 +1086,7 @@ function mapDraw(st) {
     ctx.save();
     mapTraceShape(st, ctx, selShape, w, h, polyWorldScale, polyOx, polyOy);
     ctx.fillStyle = isSat ? "rgba(255, 59, 74, 0.30)" : "rgba(200, 16, 46, 0.24)";
-    ctx.fill();
+    ctx.fill("evenodd");
     ctx.strokeStyle = mapLotStroke(st, "selected");
     ctx.lineWidth = 2.8;
     ctx.stroke();
@@ -1274,6 +1280,48 @@ function mapShowTooltip(st, point, px, py) {
   const top = Math.max(12, py - 56);
   tip.style.left = left + "px";
   tip.style.top = top + "px";
+}
+
+function mapApplyHoverMeta(point, info) {
+  if (!point || !info?.found) return point;
+  return {
+    ...point,
+    address: point.address || info.address || "",
+    county: point.county || info.county || "",
+    subdivision_name: point.subdivision_name || info.subdivision_name || "",
+    lot: point.lot || info.lot || "",
+    block: point.block || info.block || "",
+    section: point.section || info.section || "",
+    acres: point.acres || info.acres || "",
+  };
+}
+
+function mapScheduleHoverLookup(st, point, px, py) {
+  clearTimeout(st._hoverTimer);
+  if (!point || demo || !point.parcel_id || !point.county_slug || point.address) return;
+  const key = parcelKey(point);
+  st._hoverPos = { x: px, y: py };
+  if (st._hoverCache.has(key)) {
+    const cached = st._hoverCache.get(key);
+    if (cached?.found && parcelKey(st.hovered) === key) {
+      mapShowTooltip(st, mapApplyHoverMeta(point, cached), px, py);
+    }
+    return;
+  }
+  st._hoverTimer = setTimeout(async () => {
+    try {
+      const info = await request("map/hover?county=" + encodeURIComponent(point.county_slug) + "&account=" + encodeURIComponent(point.parcel_id));
+      if (st._hoverCache.size >= 300) {
+        const oldest = st._hoverCache.keys().next().value;
+        st._hoverCache.delete(oldest);
+      }
+      st._hoverCache.set(key, info);
+      if (mapState === st && parcelKey(st.hovered) === key && info?.found) {
+        const pos = st._hoverPos || { x: px, y: py };
+        mapShowTooltip(st, mapApplyHoverMeta(st.hovered, info), pos.x, pos.y);
+      }
+    } catch { /* hover enrichment is optional */ }
+  }, 140);
 }
 
 async function mapFetchViewport(st) {
@@ -1588,6 +1636,7 @@ function mapOpenAssignDialog(st, p, shape) {
             await request(`documents/${btn.dataset.pickDoc}/assign-parcel`, {
               county: p.county_slug || "calvert",
               account: p.parcel_id,
+              previous_property: res.items.find(d => String(d.id) === btn.dataset.pickDoc)?.property_id || null,
               tax_map: p.tax_map || shape?.tax_map || "",
               grid: p.grid || shape?.grid || "",
               parcel_no: p.parcel_no || shape?.parcel_no || "",
@@ -1965,6 +2014,11 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
     failedParcels: new Map(),
     cacheTimer: null,
     countyTimer: null,
+    _hoverCache: new Map(),
+    _hoverTimer: null,
+    _hoverPos: null,
+    _warmTimer: null,
+    _mvtWarm: null,
     raf: 0,
     width: Math.max(300, stage.clientWidth),
     height: Math.max(360, stage.clientHeight),
@@ -2247,10 +2301,17 @@ function mapDrawCountyList(st, host) {
     const stageLabel = c.stage === "polygons" ? "Lot lines " : c.stage === "gis" ? "GIS overlays " : "";
     const badges = [c.polygons_total ? "Lots" : "", c.gis_total ? "GIS" : ""].filter(Boolean).join("+");
     const savedTag = badges ? `${badges} saved · ` : "";
+    const warm = st._mvtWarm;
+    const isWarming = !!(warm?.running && warm.county === c.slug);
+    const warmBtn = !demo && !st.offline && c.polygons_total
+      ? (isWarming
+          ? `<small>Warming ${warm.done}/${warm.total}</small>`
+          : `<button type="button" class="text" data-warm-mvt="${c.slug}" title="Pre-generate z=13–14 vector lot tiles">Warm</button>`)
+      : "";
     const right = c.running
       ? `<small>${c.queued ? "Queued…" : `${stageLabel}${(c.loaded || 0).toLocaleString()} / ${(c.expected || 0).toLocaleString() || "…"}${c.expected ? " (" + pct + "%)" : ""}`}</small><button type="button" class="text" data-cancel-county="${c.slug}">Cancel</button>`
       : c.downloaded
-        ? `<small>${c.total.toLocaleString()} · ${savedTag}${esc((c.refreshed||"").slice(0,10))}</small>${demo || st.offline ? "" : `<button type="button" class="text" data-dl-lots="${c.slug}" title="${c.polygons_total ? "Update lot boundaries" : "Download lot boundaries"}">${c.polygons_total ? "Lots" : "Download lots"}</button><button type="button" class="text" data-dl-gis="${c.slug}" title="${c.gis_total ? "Update flood, wetlands, and easements" : "Download flood, wetlands, and easements"}">${c.gis_total ? "GIS" : "Download GIS"}</button><button type="button" class="text" data-dl-county="${c.slug}">Refresh</button>`}`
+        ? `<small>${c.total.toLocaleString()} · ${savedTag}${esc((c.refreshed||"").slice(0,10))}</small>${demo || st.offline ? "" : `${warmBtn}<button type="button" class="text" data-dl-lots="${c.slug}" title="${c.polygons_total ? "Update lot boundaries" : "Download lot boundaries"}">${c.polygons_total ? "Lots" : "Download lots"}</button><button type="button" class="text" data-dl-gis="${c.slug}" title="${c.gis_total ? "Update flood, wetlands, and easements" : "Download flood, wetlands, and easements"}">${c.gis_total ? "GIS" : "Download GIS"}</button><button type="button" class="text" data-dl-county="${c.slug}">Refresh</button>`}`
         : (demo || st.offline ? `<small>Not downloaded</small>` : `<button type="button" class="text" data-dl-county="${c.slug}">${c.error ? "Retry" : "Download"}</button>`);
     return `<div class="mapMenuRow">
       <label><input type="checkbox" data-county-toggle="${c.slug}" ${checked ? "checked" : ""} ${!c.downloaded && !demo ? "disabled" : ""}>${esc(c.short)}${c.downloaded ? ' <i class="mapCountyDot" title="Downloaded locally"></i>' : ""}</label>
@@ -2328,6 +2389,21 @@ function mapDrawCountyList(st, host) {
       mapRenderCountyList(st, host);
     };
   });
+  $$("[data-warm-mvt]", host).forEach(btn => {
+    btn.onclick = async () => {
+      const slug = btn.dataset.warmMvt;
+      const meta = items.find(c => c.slug === slug);
+      btn.disabled = true;
+      try {
+        st._mvtWarm = await request(`counties/${slug}/mvt-warm`, {});
+        toast(`Pre-warming vector tiles for ${meta?.short || slug}…`);
+        mapRenderCountyList(st, host);
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message);
+      }
+    };
+  });
   $$("[data-dl-lots]", host).forEach(btn => {
     btn.onclick = async () => {
       const slug = btn.dataset.dlLots;
@@ -2380,9 +2456,18 @@ async function mapRenderCountyList(st, host) {
   const prevRunning = new Set((st.countyMeta || []).filter(c => c.running).map(c => c.slug));
   let items = st.countyMeta;
   try {
-    const res = await request("counties");
+    const [res, warm] = await Promise.all([
+      request("counties"),
+      demo ? Promise.resolve(null) : request("map/mvt-warm").catch(() => null),
+    ]);
     items = res.items || items;
     st.countyMeta = items;
+    if (warm) {
+      if (st._mvtWarm?.running && !warm.running) {
+        toast(warm.error ? `Tile warm failed: ${warm.error}` : `Vector tiles warmed (${warm.done}/${warm.total})`);
+      }
+      st._mvtWarm = warm;
+    }
   } catch { /* keep cached meta */ }
   if (!host.isConnected || mapState !== st) return;
   for (const c of items) {
@@ -2412,7 +2497,7 @@ async function mapRenderCountyList(st, host) {
   }
   mapDrawCountyList(st, host);
   const menu = host.closest("[data-layers-menu]");
-  if (items.some(c => c.running) && menu && !menu.hidden && mapState === st) {
+  if ((items.some(c => c.running) || st._mvtWarm?.running) && menu && !menu.hidden && mapState === st) {
     st.countyTimer = setTimeout(() => {
       if (!menu.hidden && mapState === st) mapRenderCountyList(st, host);
     }, 1800);
@@ -2549,11 +2634,16 @@ function mapNormYToLat(my) {
   return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
 }
 
-function mapRingsToGeometry(rings) {
-  const clean = (rings || []).filter(ring => Array.isArray(ring) && ring.length >= 4);
-  if (!clean.length) return null;
-  if (clean.length === 1) return { type: "Polygon", coordinates: clean };
-  return { type: "MultiPolygon", coordinates: clean.map(ring => [ring]) };
+function mapRingsToGeometry(rings, holes = []) {
+  const polygons = [];
+  for (const [i,ring] of (rings || []).entries()) {
+    if (!Array.isArray(ring) || ring.length < 4) continue;
+    if (holes.includes(i)) polygons.at(-1)?.push(ring);
+    else polygons.push([ring]);
+  }
+  if (!polygons.length) return null;
+  return polygons.length === 1 ? {type:"Polygon", coordinates:polygons[0]}
+    : {type:"MultiPolygon", coordinates:polygons};
 }
 
 function mapCirclePolygon(lon, lat, radiusFt, steps = 64) {
@@ -2589,7 +2679,7 @@ function mapLibreApplyMinZoom(st) {
 }
 
 function mapRasterOffline(st) {
-  return st?.offline ? "1" : "0";
+  return !st || cacheOnly(st) ? "1" : "0";
 }
 
 function mapLibreTileUrl(layer, st = mapState) {
@@ -2633,7 +2723,7 @@ function mapPrepParcelGl(items) {
         return ring;
       });
     }
-    const geom = mapRingsToGeometry(rings);
+    const geom = mapRingsToGeometry(rings, poly.h);
     if (!geom) continue;
     let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
     for (const ring of rings) {
@@ -2794,6 +2884,7 @@ function mapLibreSetVis(map, id, on) {
 function mapLibreApplyBasemap(st) {
   const map = st.map;
   if (!map || !st._glLoaded) return;
+  mapLibreRefreshRasterSources(st);
   const plain = st.basemap === "plain";
   const sat = st.basemap === "satellite";
   map.setPaintProperty("background", "background-color", sat ? "#1c2e33" : "#121417");
@@ -3043,7 +3134,7 @@ function mapLibreSync(st) {
       const ring = [];
       for (let i = 0; i < arr.length; i += 2) ring.push([arr[i] * 360 - 180, mapNormYToLat(arr[i + 1])]);
       return ring;
-    }) : null)) : null;
+    }) : null), sel.h) : null;
     const selFeatures = [];
     if (selGeom) selFeatures.push({ type: "Feature", geometry: selGeom, properties: {} });
     if (st.selected?.status === "none") {
@@ -3209,10 +3300,12 @@ function mapLibreBind(st) {
         mapLibreApplyFeatureState(st);
       }
       mapShowTooltip(st, point, ev.point.x, ev.point.y);
+      mapScheduleHoverLookup(st, point, ev.point.x, ev.point.y);
     });
   });
   map.on("mouseleave", () => {
     if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
+    clearTimeout(st._hoverTimer);
     lastMove = null;
     st.hovered = null;
     mapShowTooltip(st, null);
