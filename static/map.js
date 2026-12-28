@@ -31,6 +31,8 @@ const LOT_MIN_ZOOM_LIBRE = 13.0;
 const lotMinZoom = st => (st?.map ? LOT_MIN_ZOOM_LIBRE : LOT_MIN_ZOOM_CANVAS);
 const MAX_PARCEL_TILES = 320;
 const MAX_PARCEL_INFLIGHT = 6;
+const MVT_PREFETCH_MS = 200;
+const MVT_PREFETCH_MAX = 2;
 const MAP_OVERLAY_META = [
   ["flood", "Flood zones (FEMA)"],
   ["wetlands", "Wetlands (MD DNR)"],
@@ -69,7 +71,10 @@ function mapDestroy() {
   clearTimeout(mapState.glParcelTimer);
   clearTimeout(mapState._hoverTimer);
   clearTimeout(mapState._warmTimer);
+  if (mapState._mvtPrefetch) mapState._mvtPrefetch.clear();
+  mapState._mvtPrefetchQueue = [];
   mapState.viewportCtrl?.abort();
+  for (const ctrl of mapState._mvtPrefetchCtrls || []) ctrl.abort();
   for (const ctrl of mapState.bgCtrls?.values() || []) ctrl.abort();
   for (const ctrl of mapState.gisCtrls?.values() || []) ctrl.abort();
   window.removeEventListener("resize", mapState.onResize);
@@ -815,6 +820,33 @@ function mapPointInProjRing(mx, my, arr) {
   return inside;
 }
 
+function mapRingContains(poly, ring, lon, lat, mx, my) {
+  return poly._g ? mapPointInProjRing(mx, my, ring) : mapPointInRing(lon, lat, ring);
+}
+
+function mapParcelContains(poly, lon, lat) {
+  const mx = (lon + 180) / 360;
+  const my = latToNormY(lat);
+  const rings = poly._g || poly.g || [];
+  const holes = poly.h || [];
+  let i = 0;
+  while (i < rings.length) {
+    if (holes.includes(i)) {
+      i += 1;
+      continue;
+    }
+    const exteriorHit = mapRingContains(poly, rings[i], lon, lat, mx, my);
+    i += 1;
+    let inHole = false;
+    while (i < rings.length && holes.includes(i)) {
+      if (exteriorHit && mapRingContains(poly, rings[i], lon, lat, mx, my)) inHole = true;
+      i += 1;
+    }
+    if (exteriorHit && !inHole) return true;
+  }
+  return false;
+}
+
 function mapFindPolygonAt(st, lon, lat) {
   if (!st.showLots || st.zoom < lotMinZoom(st)) return null;
   const mx = (lon + 180) / 360;
@@ -825,18 +857,28 @@ function mapFindPolygonAt(st, lon, lat) {
       if (!st.counties.has(poly.county)) continue;
       const b = poly._b;
       if (b && (mx < b[0] || mx > b[1] || my < b[2] || my > b[3])) continue;
-      const rings = poly._g || poly.g || [];
-      let inside = false;
-      for (let i=0; i<rings.length; i++) {
-        const hole = poly.h?.includes(i);
-        if (!hole && inside) return poly;
-        const hit = poly._g ? mapPointInProjRing(mx,my,rings[i]) : mapPointInRing(lon,lat,rings[i]);
-        inside = hole ? inside && !hit : hit;
-      }
-      if (inside) return poly;
+      if (mapParcelContains(poly, lon, lat)) return poly;
     }
   }
   return null;
+}
+
+function mapHoverTarget(st, px, py) {
+  const hit = mapFindHit(st, px, py);
+  if (hit) return hit;
+  if (!st.showLots || st.zoom < lotMinZoom(st)) return null;
+  const [lon, lat] = mapUnproject(st, px, py);
+  const poly = mapFindPolygonAt(st, lon, lat);
+  if (!poly) return null;
+  const key = shapeKey(poly);
+  return st.company.find(p => parcelKey(p) === key) || {
+    parcel_id: poly.id,
+    county_slug: poly.county,
+    county: poly.county,
+    status: "none",
+    lon,
+    lat,
+  };
 }
 
 function mapScaleBar(st, ctx, w, h) {
@@ -1798,13 +1840,14 @@ function mapBindCanvas(st) {
       mapRequestDraw(st);
       return;
     }
-    const hit = mapFindHit(st, px, py);
-    if (hit !== st.hovered) {
+    const hit = mapHoverTarget(st, px, py);
+    if (parcelKey(hit) !== parcelKey(st.hovered)) {
       st.hovered = hit;
       canvas.style.cursor = hit ? "pointer" : "grab";
       mapRequestDraw(st);
     }
     mapShowTooltip(st, hit, px, py);
+    mapScheduleHoverLookup(st, hit, px, py);
   });
   canvas.addEventListener("pointerup", e => {
     if (!dragging) return;
@@ -1818,6 +1861,7 @@ function mapBindCanvas(st) {
     }
   });
   canvas.addEventListener("pointerleave", () => {
+    clearTimeout(st._hoverTimer);
     st.hovered = null;
     mapShowTooltip(st, null);
     mapRequestDraw(st);
@@ -2019,6 +2063,9 @@ async function mapPage(container, initialAccount = "", initialCounty = "") {
     _hoverPos: null,
     _warmTimer: null,
     _mvtWarm: null,
+    _mvtPrefetch: new Set(),
+    _mvtPrefetchQueue: [],
+    _mvtPrefetchInflight: 0,
     raf: 0,
     width: Math.max(300, stage.clientWidth),
     height: Math.max(360, stage.clientHeight),
@@ -2694,6 +2741,74 @@ function mapLibreParcelMvtUrl(st = mapState) {
   return `${apiBase}map/parcels/{z}/{x}/{y}.pbf?offline=${mapRasterOffline(st)}&v=2-${st?._glMvtVersion || 0}`;
 }
 
+function mapMvtTileUrl(st, z, x, y) {
+  return mapLibreParcelMvtUrl(st).replace("{z}", z).replace("{x}", x).replace("{y}", y);
+}
+
+function mapDrainMvtPrefetch(st) {
+  if (!st) return;
+  while ((st._mvtPrefetchInflight || 0) < MVT_PREFETCH_MAX && st._mvtPrefetchQueue?.length) {
+    const tile = st._mvtPrefetchQueue.shift();
+    mapStartMvtPrefetch(st, tile);
+  }
+}
+
+function mapStartMvtPrefetch(st, tile) {
+  const [z, x, y] = tile;
+  const key = `${z}/${x}/${y}?offline=${mapRasterOffline(st)}`;
+  if (st._mvtPrefetch?.has(key)) {
+    mapDrainMvtPrefetch(st);
+    return;
+  }
+  st._mvtPrefetch.add(key);
+  st._mvtPrefetchInflight = (st._mvtPrefetchInflight || 0) + 1;
+  const ctrl = new AbortController();
+  if (!st._mvtPrefetchCtrls) st._mvtPrefetchCtrls = [];
+  st._mvtPrefetchCtrls.push(ctrl);
+  fetch(mapMvtTileUrl(st, z, x, y), { signal: ctrl.signal, cache: "force-cache" })
+    .catch(() => { st._mvtPrefetch.delete(key); })
+    .finally(() => {
+      st._mvtPrefetchInflight = Math.max(0, (st._mvtPrefetchInflight || 1) - 1);
+      st._mvtPrefetchCtrls = (st._mvtPrefetchCtrls || []).filter(item => item !== ctrl);
+      if (mapState === st) mapDrainMvtPrefetch(st);
+    });
+}
+
+function mapPrefetchMvtNeighbors(st) {
+  if (!st?.map || !st.showLots || st.zoom < LOT_MIN_ZOOM_LIBRE) return;
+  const z = Math.max(13, Math.min(15, Math.round(st.zoom)));
+  const n = 1 << z;
+  const bounds = mapViewBounds(st);
+  const toX = lon => Math.max(0, Math.min(n - 1, Math.floor(lonToWorldX(lon, z) / TILE_SIZE)));
+  const toY = lat => Math.max(0, Math.min(n - 1, Math.floor(latToWorldY(lat, z) / TILE_SIZE)));
+  const minX = toX(bounds.minLon), maxX = toX(bounds.maxLon);
+  const minY = toY(bounds.maxLat), maxY = toY(bounds.minLat);
+  const queued = [];
+  for (let ty = minY - 1; ty <= maxY + 1; ty++) {
+    for (let tx = minX - 1; tx <= maxX + 1; tx++) {
+      if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
+      const visible = tx >= minX && tx <= maxX && ty >= minY && ty <= maxY;
+      if (visible) continue;
+      queued.push([z, tx, ty]);
+    }
+  }
+  st._mvtPrefetchQueue = queued;
+  mapDrainMvtPrefetch(st);
+}
+
+function mapScheduleMvtPrefetch(st) {
+  if (!st?.map) return;
+  clearTimeout(st._warmTimer);
+  const run = () => {
+    st._warmTimer = null;
+    if (mapState === st) mapPrefetchMvtNeighbors(st);
+  };
+  st._warmTimer = setTimeout(() => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 400 });
+    else run();
+  }, MVT_PREFETCH_MS);
+}
+
 function mapLibreRefreshRasterSources(st) {
   const map = st?.map;
   if (!map || !st._glLoaded) return;
@@ -3260,6 +3375,7 @@ function mapLibreBind(st) {
     mapReadCamera(st);
     mapScheduleViewport(st);
     mapLibreScheduleSync(st);
+    mapScheduleMvtPrefetch(st);
   });
   map.on("sourcedata", ev => {
     if (ev.sourceId !== "parcels" || !ev.isSourceLoaded) return;

@@ -27,4 +27,13 @@ const canvas = {showLots:true,zoom:16,counties:new Set(["calvert"]),basemap:"pla
 assert.equal(context.mapFindPolygonAt(canvas,0,0),null);
 assert.equal(context.mapFindPolygonAt(canvas,1.5,0),parcel);
 assert.equal(context.mapFindPolygonAt(canvas,10,0),parcel);
+assert.equal(context.mapParcelContains(parcel,1.5,0),true);
+assert.equal(context.mapParcelContains(parcel,0,0),false);
+assert.equal(context.mapParcelContains(parcel,10,0),true);
+assert.equal(typeof context.mapScheduleHoverLookup, "function");
+assert.equal(typeof context.mapHoverTarget, "function");
+assert.equal(typeof context.mapScheduleMvtPrefetch, "function");
+assert.match(fs.readFileSync("static/map.js","utf8"), /mapScheduleHoverLookup\(st, hit, px, py\)/);
+assert.match(fs.readFileSync("static/map.js","utf8"), /MVT_PREFETCH_MS = 200/);
+assert.match(fs.readFileSync("static/map.js","utf8"), /MVT_PREFETCH_MAX = 2/);
 console.log("Passed offline source transitions and multipart parcel checks.");

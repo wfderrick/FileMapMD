@@ -9,7 +9,7 @@ from collections import defaultdict
 import csv
 import io
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import secrets
 import threading
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS ajera_folder_links (
 );
 CREATE TABLE IF NOT EXISTS ajera_holds (
     folder_path TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES ajera_jobs(id),
-    previous_property INTEGER NOT NULL, previous_origin TEXT NOT NULL
+    previous_property INTEGER NOT NULL REFERENCES properties(id), previous_origin TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS folder_match_candidates (
     id INTEGER PRIMARY KEY,
@@ -166,23 +166,33 @@ _JOB_TOKEN = re.compile(
     r"(?<![^\W_])(?:[A-Za-z]{1,16}-?)?\d{1,8}(?:-\d{1,6})?[A-Za-z]?(?![^\W_]|-\d)"
 )
 _CHILD_PROJECT_TOKEN = re.compile(
-    r"(?<![^\W_])(?:[A-Za-z]{2,6}-\d{2,6}|\d{2,4}-\d{2,6}[A-Za-z]?)(?![^\W_]|-\d)"
+    r"(?<![^\W_])(?:[A-Za-z]{2,6}-\d{2,6}|\d{2,4}-\d{2,6}[A-Za-z]?|(?:job|project|proj)[\s._#-]*\d{3,8})(?![^\W_]|-\d)",
+    re.I,
 )
 _DATE_LIKE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_YEAR_LIKE = re.compile(r"^(?:19|20)\d{2}$")
+_MONTH_DAY = re.compile(r"^\d{1,2}-\d{1,2}$")
 _NON_PROJECT_PREFIX = {"rev", "lot", "sec", "blk", "block", "sheet", "phase", "vol", "part", "div", "fig", "page", "pg", "no"}
+_UNRESOLVED_MATCH = {"ambiguous", "County needed", "Incomplete account", "billing_clue"}
 
 
 def _child_project_keys(name):
     """Return normalized project-shaped tokens in a subfolder name, ignoring years/labels/dates."""
     keys = set()
-    for match in _CHILD_PROJECT_TOKEN.finditer(name or ""):
+    text = name or ""
+    date_spans = [m.span() for m in re.finditer(r"\d{4}-\d{2}-\d{2}", text)]
+    for match in _CHILD_PROJECT_TOKEN.finditer(text):
         raw = match.group(0)
-        if _DATE_LIKE.match(raw):
+        if _DATE_LIKE.match(raw) or _YEAR_LIKE.match(raw) or _MONTH_DAY.match(raw):
+            continue
+        if any(start <= match.start() and match.end() <= end for start, end in date_spans):
             continue
         prefix = raw.split("-", 1)[0].casefold()
         if prefix in _NON_PROJECT_PREFIX:
             continue
-        keys.add(job_key(raw))
+        key = job_key(raw)
+        if key and not _YEAR_LIKE.match(key):
+            keys.add(key)
     return keys
 
 
@@ -574,6 +584,11 @@ def _ensure_property(db, conn, job, index):
     return created["id"], "created"
 
 
+def _unresolved_basis(basis):
+    text = basis or ""
+    return text in _UNRESOLVED_MATCH or text.startswith("Conflict")
+
+
 def resolve_jobs(db, conn, changed):
     if not changed:
         return
@@ -581,13 +596,17 @@ def resolve_jobs(db, conn, changed):
     for key in changed:
         job = dict(conn.execute("SELECT * FROM ajera_jobs WHERE job_key=?", (key,)).fetchone())
         pid, basis = _ensure_property(db, conn, job, index)
-        if job["property_id"] != pid or basis.startswith("Conflict"):
-            # Remove inheritance immediately, even if the subsequent folder scan is interrupted.
+        unresolved = _unresolved_basis(basis)
+        if job["property_id"] != pid or unresolved:
+            # Pause inheritance immediately, even if the subsequent folder scan is interrupted.
             conn.execute("""INSERT INTO ajera_holds(folder_path,job_id,previous_property,previous_origin)
                 SELECT folder_path,job_id,property_id,origin FROM ajera_folder_links WHERE job_id=?
                 ON CONFLICT(folder_path) DO NOTHING""",(job["id"],))
-            conn.execute("DELETE FROM ajera_folder_links WHERE job_id=?", (job["id"],))
-            conn.execute("DELETE FROM folder_match_candidates WHERE job_id=? AND decision='accepted'",(job["id"],))
+            # Ambiguous or conflicting rematches keep the prior folder links for review.
+            # A confirmed move to a different property still drops automatic inheritance.
+            if not unresolved:
+                conn.execute("DELETE FROM ajera_folder_links WHERE job_id=?", (job["id"],))
+                conn.execute("DELETE FROM folder_match_candidates WHERE job_id=? AND decision='accepted'",(job["id"],))
         conn.execute("UPDATE ajera_jobs SET property_id=?,match_basis=?,updated_at=? WHERE id=?",
                      (pid,basis,timestamp(),job["id"]))
 
@@ -673,6 +692,14 @@ def list_jobs(db, params=None):
     return result
 
 
+def _fs_path(value):
+    """Parse both POSIX paths and Windows UNC/backslash paths on any host OS."""
+    text = str(value or "")
+    if "\\" in text:
+        return PureWindowsPath(text)
+    return Path(text)
+
+
 def _norm_path(value):
     return os.path.normcase(str(value or "")).replace("/", os.sep).rstrip("\\/")
 
@@ -683,18 +710,18 @@ def _under(path, folder):
 
 
 def _folder_prefixes(location, root=""):
-    path = Path(location)
+    path = _fs_path(location)
     parts = path.parts
     start = 0
     if root:
         try:
-            relative = path.relative_to(root)
+            relative = path.relative_to(_fs_path(root))
             start = len(path.parts) - len(relative.parts)
         except ValueError:
             start = 0
     prefixes = []
     for index in range(start, len(parts) - 1):
-        prefixes.append(str(Path(*parts[: index + 1])))
+        prefixes.append(str(path.__class__(*parts[: index + 1])))
     return prefixes
 
 
@@ -743,7 +770,7 @@ def is_location_held(conn, location, holds=None):
     held = folder_hold_index(conn) if holds is None else holds
     if not held:
         return False
-    return any(_norm_path(folder) in held for folder in Path(location).parents)
+    return any(_norm_path(folder) in held for folder in _fs_path(location).parents)
 
 
 def folder_index(conn):
@@ -759,7 +786,7 @@ def folder_index(conn):
 
 def _nearest(location, links):
     child_keys = set()
-    for folder in Path(location).parents:
+    for folder in _fs_path(location).parents:
         key = _norm_path(folder)
         if key in links:
             entry = links[key]
@@ -785,6 +812,7 @@ def inherit_document(conn, db, document_id, location, links=None):
 
 
 def _assign_folder_files(conn, db, folder_path, property_id, job_number, rows=None):
+    """Assign unassigned files in one folder. Rolls back the folder batch if a link fails."""
     batch = secrets.token_hex(16)
     holds = folder_hold_index(conn)
     if _norm_path(folder_path) in holds:
@@ -793,16 +821,37 @@ def _assign_folder_files(conn, db, folder_path, property_id, job_number, rows=No
         links = folder_index(conn)
         rows = [(r["id"], r["version_id"]) for r in _linked_files(conn) if r["property_id"] is None
                 and (_nearest(r["location"], links) or {}).get("folder_path") == folder_path]
+    conn.execute("SAVEPOINT ajera_assign_folder")
     assigned = 0
-    for doc, version in rows:
-        ver_row = conn.execute("""SELECT v.location FROM versions v LEFT JOIN source_files sf ON sf.version_id=v.id
-                LEFT JOIN sources src ON src.id=sf.source_id WHERE v.id=? AND v.storage='link'
-                AND v.id=(SELECT max(id) FROM versions WHERE document_id=?)
-                AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'""", (version, doc)).fetchone()
-        if not ver_row or is_location_held(conn, ver_row["location"], holds):
-            continue
-        assigned += _link(conn, db, doc, property_id, "Ajera job " + job_number, batch, job_number, automatic=True)
+    try:
+        for doc, version in rows:
+            ver_row = conn.execute("""SELECT v.location FROM versions v LEFT JOIN source_files sf ON sf.version_id=v.id
+                    LEFT JOIN sources src ON src.id=sf.source_id WHERE v.id=? AND v.storage='link'
+                    AND v.id=(SELECT max(id) FROM versions WHERE document_id=?)
+                    AND coalesce(sf.missing,0)=0 AND coalesce(src.state,'')<>'disabled'""", (version, doc)).fetchone()
+            if not ver_row or is_location_held(conn, ver_row["location"], holds):
+                continue
+            assigned += _link(conn, db, doc, property_id, "Ajera job " + job_number, batch, job_number, automatic=True)
+        conn.execute("RELEASE SAVEPOINT ajera_assign_folder")
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT ajera_assign_folder")
+        conn.execute("RELEASE SAVEPOINT ajera_assign_folder")
+        raise
     return assigned
+
+
+def _jobs_signature(conn):
+    row = conn.execute(
+        "SELECT count(*), coalesce(max(updated_at),''), coalesce(max(id),0) FROM ajera_jobs"
+    ).fetchone()
+    return (row[0], row[1], row[2])
+
+
+def _links_signature(conn):
+    row = conn.execute(
+        "SELECT count(*), coalesce(max(linked_at),''), coalesce(max(job_id),0) FROM ajera_folder_links"
+    ).fetchone()
+    return (row[0], row[1], row[2])
 
 
 def match_folders(db, *, auto_link=True):
@@ -816,8 +865,19 @@ def match_folders(db, *, auto_link=True):
         dismissed = {(row["folder_path"], row["job_id"]) for row in conn.execute(
             "SELECT folder_path, job_id FROM folder_match_candidates WHERE decision='dismissed'"
         )}
+        jobs_sig = _jobs_signature(conn)
+        links_sig = _links_signature(conn)
 
     by_key = {job["job_key"]: job for job in jobs}
+    path_norm = {}
+    prefix_cache = {}
+
+    def norm_path(value):
+        cached = path_norm.get(value)
+        if cached is None:
+            cached = _norm_path(value)
+            path_norm[value] = cached
+        return cached
     # Pre-index job name/client tokens by word so folder matching avoids O(files * jobs).
     proj_index = {}
     client_index = {}
@@ -830,12 +890,16 @@ def match_folders(db, *, auto_link=True):
         if c_words:
             anchor = min(c_words)
             client_index.setdefault(anchor, []).append((job, c_words))
-    dismissed_folders = {_norm_path(fp) for fp, _jid in dismissed}
-    hold_norms = {_norm_path(fp) for fp in holds}
+    dismissed_folders = {norm_path(fp) for fp, _jid in dismissed}
+    hold_norms = {norm_path(fp) for fp in holds}
     folder_hits = {}
     jobs_by_id = {j["id"]: j for j in jobs}
     for row in _scan_files(db):
-        prefixes = _folder_prefixes(row["location"], row["root"] or "")
+        cache_key = (row["location"], row["root"] or "")
+        prefixes = prefix_cache.get(cache_key)
+        if prefixes is None:
+            prefixes = _folder_prefixes(row["location"], row["root"] or "")
+            prefix_cache[cache_key] = prefixes
         chosen = None
         chosen_idx = -1
         for idx, folder in enumerate(prefixes):
@@ -844,7 +908,7 @@ def match_folders(db, *, auto_link=True):
                 chosen = (folder, [jobs_by_id[prior["job_id"]]], [])
                 chosen_idx = idx
                 continue
-            name = Path(folder).name
+            name = _fs_path(folder).name
             keys = _job_keys_in_text(name)
             matched_jobs = [by_key[key] for key in keys if key in by_key]
             name_hits = []
@@ -871,11 +935,11 @@ def match_folders(db, *, auto_link=True):
             parent_keys = {j["job_key"] for j in chosen[1]}
             blocked = False
             for child in prefixes[chosen_idx + 1:]:
-                child_norm = _norm_path(child)
+                child_norm = norm_path(child)
                 if child_norm in hold_norms or child_norm in dismissed_folders:
                     blocked = True
                     break
-                child_proj_keys = _child_project_keys(Path(child).name)
+                child_proj_keys = _child_project_keys(_fs_path(child).name)
                 if child_proj_keys and any(ck not in parent_keys for ck in child_proj_keys):
                     blocked = True
                     break
@@ -904,9 +968,7 @@ def match_folders(db, *, auto_link=True):
     auto_linked = suggested = inherited = 0
     now = timestamp()
     with db.connection(write=True) as conn:
-        if ([(r[0],r[1]) for r in conn.execute("SELECT id,updated_at FROM ajera_jobs ORDER BY id")]
-                != sorted((j["id"],j["updated_at"]) for j in jobs)
-                or existing_links != {r["folder_path"]:dict(r) for r in conn.execute("SELECT * FROM ajera_folder_links")}):
+        if _jobs_signature(conn) != jobs_sig or _links_signature(conn) != links_sig:
             raise AppError("Ajera jobs or links changed. Run folder matching again.",409)
         conn.execute("DELETE FROM folder_match_candidates WHERE decision='pending'")
         for folder, entry in folder_hits.items():
@@ -993,6 +1055,8 @@ def match_folders(db, *, auto_link=True):
 def list_holds(db):
     """List suspended Ajera folder holds with old vs current job property context."""
     with db.connection() as conn:
+        from matching import _ensure_doc_groups
+        _ensure_doc_groups(conn)
         rows = conn.execute("""
             SELECT h.folder_path, h.job_id, h.previous_property, h.previous_origin,
                    j.job_number, j.project_name, j.property_id AS current_property,
@@ -1007,7 +1071,7 @@ def list_holds(db):
         items = []
         for row in rows:
             item = dict(row)
-            norm = _norm_path(item["folder_path"]).replace("\\", "/")
+            norm = _norm_path(item["folder_path"]).replace("\\", "/").casefold()
             item["file_count"] = conn.execute(
                 "SELECT count(*) FROM doc_groups WHERE eligible=1 AND (folder_norm=? OR folder_norm LIKE ?)",
                 (norm, norm + "/%"),
@@ -1143,3 +1207,42 @@ def status(db):
             "SELECT count(*) FROM folder_match_candidates WHERE decision='pending'"
         ).fetchone()[0]
     return {"jobs": jobs, "linked_folders": linked, "pending_folders": pending}
+
+
+def ensure_holds_fk(conn, *, postgres=False):
+    """Add REFERENCES properties(id) on ajera_holds.previous_property for existing catalogs."""
+    if postgres:
+        exists = conn.execute("""
+            SELECT 1 FROM information_schema.key_column_usage
+            WHERE table_schema=current_schema() AND table_name='ajera_holds'
+              AND column_name='previous_property'
+        """).fetchone()
+        if exists:
+            return
+        conn.execute("DELETE FROM ajera_holds WHERE previous_property NOT IN (SELECT id FROM properties)")
+        conn.execute("""
+            ALTER TABLE ajera_holds
+            ADD CONSTRAINT ajera_holds_previous_property_fkey
+            FOREIGN KEY (previous_property) REFERENCES properties(id)
+        """)
+        return
+    rows = conn.execute("PRAGMA foreign_key_list(ajera_holds)").fetchall()
+    if any((row[2] if not isinstance(row, dict) else row["table"]) == "properties"
+           and (row[3] if not isinstance(row, dict) else row["from"]) == "previous_property"
+           for row in rows):
+        return
+    conn.execute("DELETE FROM ajera_holds WHERE previous_property NOT IN (SELECT id FROM properties)")
+    conn.execute("""
+        CREATE TABLE ajera_holds_new (
+            folder_path TEXT PRIMARY KEY,
+            job_id INTEGER NOT NULL REFERENCES ajera_jobs(id),
+            previous_property INTEGER NOT NULL REFERENCES properties(id),
+            previous_origin TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        INSERT INTO ajera_holds_new(folder_path,job_id,previous_property,previous_origin)
+        SELECT folder_path,job_id,previous_property,previous_origin FROM ajera_holds
+    """)
+    conn.execute("DROP TABLE ajera_holds")
+    conn.execute("ALTER TABLE ajera_holds_new RENAME TO ajera_holds")

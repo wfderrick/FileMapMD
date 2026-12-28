@@ -92,6 +92,7 @@ CREATE INDEX IF NOT EXISTS dg_project ON doc_groups(eligible, project_norm, sour
 def record_job_start(db, kind, source_id=None, total=0, message=""):
     from library import timestamp
     now = timestamp()
+    maintain_jobs(db)
     with db.connection(write=True) as conn:
         cur = conn.execute(
             """INSERT INTO background_jobs(kind,state,source_id,progress,total,message,error,attempts,started_at,updated_at)
@@ -101,13 +102,18 @@ def record_job_start(db, kind, source_id=None, total=0, message=""):
         return cur.lastrowid
 
 
+STALE_JOB_SECONDS = 30 * 60
+JOB_HISTORY_KEEP = 120
+_TERMINAL_JOB_STATES = ("done", "failed", "cancelled", "dismissed")
+
+
 def record_job_finish(db, job_id, *, progress=0, total=0, message=""):
     from library import timestamp
     now = timestamp()
     with db.connection(write=True) as conn:
         conn.execute(
             """UPDATE background_jobs SET state='done', progress=?, total=?, message=?, error='',
-               finished_at=?, updated_at=? WHERE id=?""",
+               finished_at=?, updated_at=? WHERE id=? AND state != 'cancelled'""",
             (int(progress or 0), int(total or 0), str(message)[:300], now, now, job_id),
         )
 
@@ -117,12 +123,45 @@ def record_job_failure(db, job_id, error):
     now = timestamp()
     with db.connection(write=True) as conn:
         conn.execute(
-            """UPDATE background_jobs SET state='failed', error=?, finished_at=?, updated_at=? WHERE id=?""",
+            """UPDATE background_jobs SET state='failed', error=?, finished_at=?, updated_at=?
+               WHERE id=? AND state != 'cancelled'""",
             (str(error)[:500], now, now, job_id),
         )
 
 
+def maintain_jobs(db):
+    """Recover crashed running jobs and prune old terminal history."""
+    from datetime import datetime, timedelta, timezone
+    from library import timestamp
+    now = timestamp()
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=STALE_JOB_SECONDS)).isoformat(timespec="microseconds")
+    with db.connection(write=True) as conn:
+        conn.execute(
+            """UPDATE background_jobs SET state='failed', error='Interrupted', finished_at=?, updated_at=?
+               WHERE state='running' AND updated_at<>'' AND updated_at<?""",
+            (now, now, cutoff),
+        )
+        keep = [row[0] for row in conn.execute(
+            f"""SELECT id FROM background_jobs WHERE state IN ({",".join("?" for _ in _TERMINAL_JOB_STATES)})
+                ORDER BY id DESC LIMIT ?""",
+            (*_TERMINAL_JOB_STATES, JOB_HISTORY_KEEP),
+        )]
+        if keep:
+            marks = ",".join("?" for _ in keep)
+            conn.execute(
+                f"""DELETE FROM background_jobs
+                    WHERE state IN ({",".join("?" for _ in _TERMINAL_JOB_STATES)}) AND id NOT IN ({marks})""",
+                (*_TERMINAL_JOB_STATES, *keep),
+            )
+        else:
+            conn.execute(
+                f"DELETE FROM background_jobs WHERE state IN ({','.join('?' for _ in _TERMINAL_JOB_STATES)})",
+                _TERMINAL_JOB_STATES,
+            )
+
+
 def list_jobs(db, limit=30):
+    maintain_jobs(db)
     with db.connection() as conn:
         rows = conn.execute(
             "SELECT * FROM background_jobs ORDER BY id DESC LIMIT ?", (max(1, min(200, int(limit))),)

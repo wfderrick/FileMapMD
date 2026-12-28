@@ -152,6 +152,8 @@ class PostgresLibrary(Library):
             for table, columns in ADDITIONS.items():
                 for key in columns:
                     conn.raw.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {key} TEXT NOT NULL DEFAULT ''")
+            import ajera
+            ajera.ensure_holds_fk(conn, postgres=True)
 
     @contextmanager
     def connection(self, *, write=False, initialize=False):
